@@ -25,14 +25,18 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<NoteEntry>) -> Result<(), Command
     let entries = std::fs::read_dir(dir).map_err(|e| CommandError::Io(e.to_string()))?;
     for entry in entries {
         let entry = entry.map_err(|e| CommandError::Io(e.to_string()))?;
-        let p = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
         }
-        if p.is_dir() {
+        // file_type() does not follow links: a symlink or junction is neither a
+        // directory nor a file here, so it is skipped. Following one could list
+        // notes outside the vault, or recurse forever on a link to an ancestor.
+        let ft = entry.file_type().map_err(|e| CommandError::Io(e.to_string()))?;
+        let p = entry.path();
+        if ft.is_dir() {
             walk(root, &p, out)?;
-        } else if p.extension().is_some_and(|e| e == "md") {
+        } else if ft.is_file() && p.extension().is_some_and(|e| e == "md") {
             let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
             out.push(NoteEntry { path: rel, name });
         }
@@ -80,4 +84,77 @@ pub fn create_note(name: String, state: State<'_, VaultState>) -> Result<String,
     std::fs::write(&full, b"").map_err(|e| CommandError::Io(e.to_string()))?;
     let rel = full.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
     Ok(rel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Creates a directory link at `link` pointing to `target`.
+    /// Symlinks need Developer Mode or elevation on Windows, so fall back to a
+    /// junction (`mklink /J`), which needs neither. Returns false if neither works.
+    fn create_dir_link(link: &Path, target: &Path) -> bool {
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_dir(target, link).is_ok() {
+                return true;
+            }
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        }
+        #[cfg(not(windows))]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+    }
+
+    fn fresh_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("inkferris-commands-{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn walk_does_not_follow_a_link_outside_the_vault() {
+        let root = fresh_dir("walk-outside");
+        let outside = fresh_dir("walk-outside-target");
+        std::fs::write(root.join("real.md"), b"x").unwrap();
+        std::fs::write(outside.join("secret.md"), b"x").unwrap();
+        let link = root.join("escape");
+        if !create_dir_link(&link, &outside) {
+            eprintln!("skipping: cannot create a directory link in this environment");
+            return;
+        }
+        let mut out = Vec::new();
+        walk(&root, &root, &mut out).unwrap();
+        let paths: Vec<&str> = out.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, vec!["real.md"]);
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn walk_does_not_recurse_forever_on_a_link_to_an_ancestor() {
+        let root = fresh_dir("walk-loop");
+        std::fs::write(root.join("real.md"), b"x").unwrap();
+        // A link back to the vault root: following it would recurse without end.
+        let link = root.join("loop");
+        if !create_dir_link(&link, &root) {
+            eprintln!("skipping: cannot create a directory link in this environment");
+            return;
+        }
+        let mut out = Vec::new();
+        walk(&root, &root, &mut out).unwrap();
+        assert_eq!(out.len(), 1);
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
