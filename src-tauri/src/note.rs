@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum LineEnding {
     Lf,
     Crlf,
@@ -80,5 +81,11 @@ mod tests {
     fn mtime_is_set() {
         let p = tmp("mtime", b"x");
         assert!(read_note(&p).unwrap().mtime_ms > 0);
+    }
+
+    #[test]
+    fn line_ending_serializes_as_lf_or_crlf() {
+        assert_eq!(serde_json::to_string(&LineEnding::Lf).unwrap(), "\"LF\"");
+        assert_eq!(serde_json::to_string(&LineEnding::Crlf).unwrap(), "\"CRLF\"");
     }
 }
