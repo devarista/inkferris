@@ -1,3 +1,4 @@
+pub mod commands;
 pub mod errors;
 pub mod note;
 pub mod vault;
@@ -16,6 +17,14 @@ pub fn run() {
       Ok(())
     })
     .plugin(tauri_plugin_dialog::init())
+    .manage(vault::VaultState::default())
+    .invoke_handler(tauri::generate_handler![
+      commands::set_vault,
+      commands::list_notes,
+      commands::read_note,
+      commands::write_note,
+      commands::create_note
+    ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");
 }
