@@ -3,7 +3,7 @@ use crate::note::{self, LineEnding, NoteFile};
 use crate::vault::{self, VaultState};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{Manager, State};
 
 #[derive(Serialize)]
 pub struct NoteEntry {
@@ -12,11 +12,22 @@ pub struct NoteEntry {
 }
 
 #[tauri::command]
-pub fn set_vault(path: PathBuf, state: State<'_, VaultState>) -> Result<(), CommandError> {
+pub fn set_vault(
+    path: PathBuf,
+    app: tauri::AppHandle,
+    state: State<'_, VaultState>,
+) -> Result<(), CommandError> {
     // dunce, not std::fs::canonicalize: std returns a `\\?\`-prefixed path on
     // Windows, which would not match the dunce-normalized paths vault::resolve
     // hands back (create_note strips the root off one of those).
     let canon = dunce::canonicalize(&path).map_err(|e| CommandError::Io(e.to_string()))?;
+    // Images are served over the asset protocol; its scope must include the
+    // vault or every local image is blocked. Recursive: notes live in subdirs.
+    // Grant the scope before storing the root so a failure leaves no half-open
+    // vault behind (the scope cannot be taken back once granted).
+    app.asset_protocol_scope()
+        .allow_directory(&canon, true)
+        .map_err(|e| CommandError::Io(e.to_string()))?;
     vault::set_root(&state, canon);
     Ok(())
 }
