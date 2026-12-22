@@ -4,9 +4,9 @@
 
 **Goal:** A Tauri desktop Markdown notebook (Inkferris) that opens a local folder, lists its Markdown files, and lets you create, edit, save and live-preview notes.
 
-**Architecture:** Rust backend (Tauri v2 commands) owns all file access and confines every path to the opened vault root; a Svelte 5 + Vite frontend provides the note list, a CodeMirror 6 editor and a sanitized marked preview. Notes are plain `.md` files on disk, read and written byte-faithfully.
+**Architecture:** Rust backend (Tauri v2 commands) owns all file access and confines every path to the opened vault root; a React 19 + Vite frontend provides the note list, a CodeMirror 6 editor and a sanitized marked preview. Notes are plain `.md` files on disk, read and written byte-faithfully.
 
-**Tech Stack:** Tauri v2, Rust, Svelte 5, Vite, TypeScript, CodeMirror 6, marked, DOMPurify.
+**Tech Stack:** Tauri v2, Rust, React 19, Vite, TypeScript, CodeMirror 6, marked, DOMPurify.
 
 **Spec:** `docs/superpowers/specs/2026-12-22-inkferris-design.md`
 
@@ -37,15 +37,15 @@
 ## File Structure
 
 ```
-package.json, vite.config.ts, tsconfig.json, svelte.config.js, index.html
+package.json, vite.config.ts, tsconfig.json, index.html
 src/
-  main.ts, App.svelte, app.css
+  main.tsx, App.tsx, app.css
   lib/
     api.ts        typed invoke wrappers + error types
     markdown.ts   marked + DOMPurify + image src rewriting
     editor.ts     CodeMirror 6 setup
     confirm.ts    promise-based confirm dialog helpers
-    NoteList.svelte, Editor.svelte, Preview.svelte, ConfirmDialog.svelte
+    NoteList.tsx, Editor.tsx, Preview.tsx, ConfirmDialog.tsx
 src-tauri/
   Cargo.toml, tauri.conf.json, capabilities/default.json
   src/
@@ -63,11 +63,11 @@ Each Rust module owns one responsibility: `vault` decides *where* a path may poi
 ### Task 1: Frontend scaffold
 
 **Files:**
-- Create: `package.json`, `vite.config.ts`, `tsconfig.json`, `svelte.config.js`, `index.html`, `src/main.ts`, `src/App.svelte`, `src/app.css`, `.gitignore`
+- Create: `package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`, `src/main.tsx`, `src/App.tsx`, `src/app.css`, `.gitignore`
 - Modify: `.gitignore`
 
 **Interfaces:**
-- Produces: a Vite + Svelte 5 + TS project whose `npm run build` passes; every later frontend task adds files under `src/` and `src/lib/`.
+- Produces: a Vite + React 19 + TS project whose `npm run build` passes; every later frontend task adds files under `src/` and `src/lib/`.
 
 - [ ] **Step 1: Write `package.json`**
 
@@ -81,7 +81,7 @@ Each Rust module owns one responsibility: `vault` decides *where* a path may poi
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "tsc --noEmit",
     "tauri": "tauri"
   }
 }
@@ -90,31 +90,23 @@ Each Rust module owns one responsibility: `vault` decides *where* a path may poi
 - [ ] **Step 2: Install dependencies**
 
 Run: `npm install @tauri-apps/api @tauri-apps/plugin-dialog codemirror @codemirror/lang-markdown marked dompurify`
-Run: `npm install -D vite svelte @sveltejs/vite-plugin-svelte typescript svelte-check @tauri-apps/cli`
+Run: `npm install -D vite @vitejs/plugin-react react react-dom @types/react @types/react-dom typescript @tauri-apps/cli`
 Expected: both finish with no errors; `node_modules/` exists.
 
 - [ ] **Step 3: Write `vite.config.ts`**
 
 ```ts
 import { defineConfig } from 'vite'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
+import react from '@vitejs/plugin-react'
 
 export default defineConfig({
-  plugins: [svelte()],
+  plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
 })
 ```
 
-- [ ] **Step 4: Write `svelte.config.js`, `tsconfig.json`, `index.html`**
-
-`svelte.config.js`:
-
-```js
-import { vitePreprocess } from '@sveltejs/vite-plugin-svelte'
-
-export default { preprocess: vitePreprocess() }
-```
+- [ ] **Step 4: Write `tsconfig.json`, `index.html`**
 
 `tsconfig.json`:
 
@@ -146,28 +138,34 @@ export default { preprocess: vitePreprocess() }
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
 ```
 
-- [ ] **Step 5: Write `src/main.ts`, `src/App.svelte`, `src/app.css`**
+- [ ] **Step 5: Write `src/main.tsx`, `src/App.tsx`, `src/app.css`**
 
-`src/main.ts`:
+`src/main.tsx`:
 
-```ts
+```tsx
 import './app.css'
-import { mount } from 'svelte'
-import App from './App.svelte'
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import App from './App'
 
-const app = mount(App, { target: document.getElementById('app')! })
-export default app
+createRoot(document.getElementById('app')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)
 ```
 
-`src/App.svelte` (placeholder, replaced in Task 10):
+`src/App.tsx` (placeholder, replaced in Task 11):
 
-```svelte
-<main><h1>Inkferris</h1></main>
+```tsx
+export default function App() {
+  return <main><h1>Inkferris</h1></main>
+}
 ```
 
 `src/app.css`: `html, body, #app { height: 100%; margin: 0; }` plus `font-family: system-ui, sans-serif;`.
@@ -186,9 +184,8 @@ Expected: 0 errors.
 - [ ] **Step 8: Commit**
 
 ```bash
-git add .gitignore package.json package-lock.json vite.config.ts tsconfig.json svelte.config.js index.html src/ CLAUDE.md
-git add -u
-git commit -m "chore: scaffold Inkferris Svelte frontend, drop old viewer"
+git add .gitignore package.json package-lock.json vite.config.ts tsconfig.json index.html src/
+git commit -m "chore: scaffold Inkferris React frontend"
 ```
 
 `git add -u` records the removal of the old viewer's `Cargo.toml`, `Cargo.lock`, `sample.md`, `src/main.rs`. `.claude/` stays untracked (local tooling config).
@@ -202,7 +199,7 @@ git commit -m "chore: scaffold Inkferris Svelte frontend, drop old viewer"
 
 **Interfaces:**
 - Consumes: Task 1's Vite dev server on port 1420 and `dist/`.
-- Produces: a window titled "Inkferris" running the Svelte app; `tauri::Builder` lives in `src-tauri/src/lib.rs` and later tasks register commands and plugins there.
+- Produces: a window titled "Inkferris" running the React app; `tauri::Builder` lives in `src-tauri/src/lib.rs` and later tasks register commands and plugins there.
 
 - [ ] **Step 1: Initialize Tauri**
 
@@ -1035,11 +1032,11 @@ git commit -m "test: markdown rendering and XSS sanitization"
 ### Task 10: Editor component
 
 **Files:**
-- Create: `src/lib/editor.ts`, `src/lib/Editor.svelte`
+- Create: `src/lib/editor.ts`, `src/lib/Editor.tsx`
 
 **Interfaces:**
 - Consumes: `codemirror` packages from Task 1.
-- Produces: `<Editor value onChange />` where `value: string` is the initial document and `onChange(text: string)` fires on every edit.
+- Produces: `<Editor value onChange />` where `value: string` is the document and `onChange(text: string)` fires on every edit.
 
 - [ ] **Step 1: Implement `src/lib/editor.ts`**
 
@@ -1070,38 +1067,35 @@ export function setDoc(view: EditorView, doc: string): void {
 }
 ```
 
-- [ ] **Step 2: Implement `src/lib/Editor.svelte`**
+- [ ] **Step 2: Implement `src/lib/Editor.tsx`**
 
-```svelte
-<script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
-  import { createEditor, setDoc } from './editor'
-  import type { EditorView } from '@codemirror/view'
+```tsx
+import { useEffect, useRef } from 'react'
+import type { EditorView } from '@codemirror/view'
+import { createEditor, setDoc } from './editor'
 
-  let { value, onChange }: { value: string; onChange: (text: string) => void } = $props()
+type Props = { value: string; onChange: (text: string) => void }
 
-  let host: HTMLDivElement
-  let view: EditorView | undefined
+export default function Editor({ value, onChange }: Props) {
+  const host = useRef<HTMLDivElement>(null)
+  const view = useRef<EditorView>()
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
 
-  onMount(() => {
-    view = createEditor(host, value, onChange)
-  })
+  useEffect(() => {
+    view.current = createEditor(host.current!, value, (t) => onChangeRef.current(t))
+    return () => view.current?.destroy()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount once
+  }, [])
 
   // Re-set the document only when the parent loads a different note,
   // never on every keystroke (the editor is the source of truth while typing).
-  $effect(() => {
-    if (view && value !== view.state.doc.toString()) setDoc(view, value)
-  })
+  useEffect(() => {
+    if (view.current) setDoc(view.current, value)
+  }, [value])
 
-  onDestroy(() => view?.destroy())
-</script>
-
-<div class="editor" bind:this={host}></div>
-
-<style>
-  .editor { height: 100%; overflow: auto; }
-  .editor :global(.cm-editor) { height: 100%; }
-</style>
+  return <div ref={host} className="editor" style={{ height: '100%', overflow: 'auto' }} />
+}
 ```
 
 - [ ] **Step 3: Verify types and build**
@@ -1112,17 +1106,17 @@ Expected: 0 errors, build exits 0.
 - [ ] **Step 4: Commit**
 
 ```bash
-git add src/lib/editor.ts src/lib/Editor.svelte
+git add src/lib/editor.ts src/lib/Editor.tsx
 git commit -m "feat: CodeMirror 6 markdown editor component"
 ```
 
 ---
 
-### Task 11: App shell: vault, note list, preview, save, unsaved-edit guards
+### Task 11: App shell: vault, note list, preview, save, unsaved-edit guards (React)
 
 **Files:**
-- Create: `src/lib/NoteList.svelte`, `src/lib/Preview.svelte`, `src/lib/ConfirmDialog.svelte`, `src/lib/confirm.ts`
-- Modify: `src/App.svelte`, `src/app.css`
+- Create: `src/lib/NoteList.tsx`, `src/lib/Preview.tsx`, `src/lib/ConfirmDialog.tsx`, `src/lib/confirm.ts`
+- Modify: `src/App.tsx`, `src/app.css`
 
 **Interfaces:**
 - Consumes: `$lib/api` (Task 7), `renderMarkdown` (Task 8), `<Editor>` (Task 10).
@@ -1139,179 +1133,130 @@ export const confirmUnsaved: (msg: string) => Promise<Choice> =
   (msg) => ask ? ask(msg) : Promise.resolve('cancel')
 ```
 
-- [ ] **Step 2: Implement `src/lib/ConfirmDialog.svelte`**
+- [ ] **Step 2: Implement `src/lib/ConfirmDialog.tsx`**
 
-```svelte
-<script lang="ts">
-  import { registerConfirm } from './confirm'
-  let message = $state('')
-  let resolver: ((c: 'save' | 'discard' | 'cancel') => void) | null = null
-  $effect(() => {
-    registerConfirm((msg) => {
-      message = msg
-      return new Promise((r) => (resolver = r))
-    })
-  })
-  function pick(c: 'save' | 'discard' | 'cancel') { resolver?.(c); resolver = null; message = '' }
-</script>
+```tsx
+import { useEffect, useState } from 'react'
+import { registerConfirm } from './confirm'
 
-{#if message}
-  <div class="overlay">
-    <div class="dialog">
-      <p>{message}</p>
-      <div class="actions">
-        <button onclick={() => pick('save')}>Save</button>
-        <button onclick={() => pick('discard')}>Discard</button>
-        <button onclick={() => pick('cancel')}>Cancel</button>
+type Choice = 'save' | 'discard' | 'cancel'
+
+export default function ConfirmDialog() {
+  const [message, setMessage] = useState('')
+  const [resolver, setResolver] = useState<((c: Choice) => void) | null>(null)
+
+  useEffect(() => {
+    registerConfirm((msg) =>
+      new Promise<Choice>((r) => {
+        setMessage(msg)
+        setResolver(() => r)
+      }),
+    )
+  }, [])
+
+  if (!message) return null
+  const pick = (c: Choice) => { resolver?.(c); setResolver(null); setMessage('') }
+  return (
+    <div className="overlay">
+      <div className="dialog">
+        <p>{message}</p>
+        <div className="actions">
+          <button onClick={() => pick('save')}>Save</button>
+          <button onClick={() => pick('discard')}>Discard</button>
+          <button onClick={() => pick('cancel')}>Cancel</button>
+        </div>
       </div>
     </div>
-  </div>
-{/if}
+  )
+}
 ```
 
-Style: `.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: grid; place-items: center; }` and a small card for `.dialog`.
+Style (in `src/app.css`): `.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: grid; place-items: center; }` and a small card for `.dialog` (`background: white; padding: 1rem 1.25rem; border-radius: 8px; min-width: 280px;`).
 
-- [ ] **Step 3: Implement `src/lib/NoteList.svelte`**
+- [ ] **Step 3: Implement `src/lib/NoteList.tsx`**
 
-```svelte
-<script lang="ts">
-  import type { NoteEntry } from './api'
-  let { notes, current, onOpen, onCreate }: {
-    notes: NoteEntry[]; current: string | null
-    onOpen: (path: string) => void; onCreate: (name: string) => void
-  } = $props()
-  let newName = $state('')
-  function submit(e: SubmitEvent) {
+```tsx
+import { useState } from 'react'
+import type { NoteEntry } from './api'
+
+type Props = {
+  notes: NoteEntry[]; current: string | null
+  onOpen: (path: string) => void; onCreate: (name: string) => void
+}
+
+export default function NoteList({ notes, current, onOpen, onCreate }: Props) {
+  const [newName, setNewName] = useState('')
+  function submit(e: React.FormEvent) {
     e.preventDefault()
     const name = newName.trim()
-    if (name) { onCreate(name); newName = '' }
+    if (name) { onCreate(name); setNewName('') }
   }
-</script>
-
-<aside>
-  <ul>
-    {#each notes as n (n.path)}
-      <li><button class:active={n.path === current} onclick={() => onOpen(n.path)}>{n.path}</button></li>
-    {/each}
-  </ul>
-  <form onsubmit={submit}>
-    <input bind:value={newName} placeholder="new note.md" />
-    <button type="submit">Create</button>
-  </form>
-</aside>
+  return (
+    <aside>
+      <ul>
+        {notes.map((n) => (
+          <li key={n.path}>
+            <button className={n.path === current ? 'active' : ''} onClick={() => onOpen(n.path)}>
+              {n.path}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <form onSubmit={submit}>
+        <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="new note.md" />
+        <button type="submit">Create</button>
+      </form>
+    </aside>
+  )
+}
 ```
 
-- [ ] **Step 4: Implement `src/lib/Preview.svelte`**
+- [ ] **Step 4: Implement `src/lib/Preview.tsx`**
 
-```svelte
-<script lang="ts">
-  import { renderMarkdown } from './markdown'
-  let { source, noteDir, vaultRoot }: { source: string; noteDir: string; vaultRoot: string } = $props()
-  let html = $state('')
-  let timer: ReturnType<typeof setTimeout> | undefined
+```tsx
+import { useEffect, useState } from 'react'
+import { renderMarkdown } from './markdown'
+
+type Props = { source: string; noteDir: string; vaultRoot: string }
+
+export default function Preview({ source, noteDir, vaultRoot }: Props) {
+  const [html, setHtml] = useState('')
   // Debounce so a large note does not re-render on every keystroke.
-  $effect(() => {
-    const s = source
-    clearTimeout(timer)
-    timer = setTimeout(() => { html = renderMarkdown(s, noteDir, vaultRoot) }, 150)
-  })
-</script>
-
-<article class="preview">{@html html}</article>
-
-<style>
-  .preview { height: 100%; overflow: auto; padding: 1rem 1.5rem; }
-  .preview :global(table) { border-collapse: collapse; }
-  .preview :global(td), .preview :global(th) { border: 1px solid #8884; padding: .25rem .5rem; }
-  .preview :global(pre) { background: #8881; padding: .75rem; overflow: auto; }
-  .preview :global(img) { max-width: 100%; }
-</style>
+  useEffect(() => {
+    const t = setTimeout(() => setHtml(renderMarkdown(source, noteDir, vaultRoot)), 150)
+    return () => clearTimeout(t)
+  }, [source, noteDir, vaultRoot])
+  return <article className="preview" dangerouslySetInnerHTML={{ __html: html }} />
+}
 ```
 
-`{@html}` is safe here only because `renderMarkdown` sanitizes with DOMPurify (Task 8). If that ever changes, this is the injection point.
+`dangerouslySetInnerHTML` is safe here only because `renderMarkdown` sanitizes with DOMPurify (Task 8). If that ever changes, this is the injection point.
 
-- [ ] **Step 5: Implement `src/App.svelte`**
+- [ ] **Step 5: Implement `src/App.tsx`**
 
-```svelte
-<script lang="ts">
-  import { onMount } from 'svelte'
-  import { openVault, listNotes, readNote, writeNote, createNote, VaultError,
-           type NoteEntry, type NoteFile } from './lib/api'
-  import Editor from './lib/Editor.svelte'
-  import Preview from './lib/Preview.svelte'
-  import NoteList from './lib/NoteList.svelte'
-  import ConfirmDialog from './lib/ConfirmDialog.svelte'
-  import { confirmUnsaved } from './lib/confirm'
-  import { getCurrentWindow } from '@tauri-apps/api/window'
+```tsx
+import { useCallback, useEffect, useState } from 'react'
+import { openVault, listNotes, readNote, writeNote, createNote, VaultError,
+         type NoteEntry, type NoteFile } from './lib/api'
+import Editor from './lib/Editor'
+import Preview from './lib/Preview'
+import NoteList from './lib/NoteList'
+import ConfirmDialog from './lib/ConfirmDialog'
+import { confirmUnsaved } from './lib/confirm'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 
-  let vault = $state<string | null>(null)
-  let notes = $state<NoteEntry[]>([])
-  let current = $state<string | null>(null)       // vault-relative path
-  let note = $state<NoteFile | null>(null)        // last read/saved version
-  let draft = $state('')                          // editor text
-  let error = $state('')
-  const dirty = $derived(note !== null && draft !== note.text)
+export default function App() {
+  const [vault, setVault] = useState<string | null>(null)
+  const [notes, setNotes] = useState<NoteEntry[]>([])
+  const [current, setCurrent] = useState<string | null>(null)   // vault-relative path
+  const [note, setNote] = useState<NoteFile | null>(null)       // last read/saved version
+  const [draft, setDraft] = useState('')                        // editor text
+  const [error, setError] = useState('')
+  const dirty = note !== null && draft !== note.text
 
-  const noteDir = $derived(current && vault
+  const noteDir = current && vault
     ? vault.replace(/\\/g, '/') + '/' + current.split('/').slice(0, -1).join('/')
-    : vault ?? '')
-
-  async function openFolder() {
-    if (!(await canLeave())) return
-    const root = await openVault()
-    if (!root) return
-    vault = root
-    notes = await listNotes()
-    current = null; note = null; draft = ''
-  }
-
-  async function choose(path: string) {
-    if (path === current || !(await canLeave())) return
-    try {
-      note = await readNote(path)
-      draft = note.text
-      current = path
-      error = ''
-    } catch (e) { error = message(e) }
-  }
-
-  async function save(): Promise<boolean> {
-    if (!current || !note || !dirty) return true
-    try {
-      note = await writeNote(current, draft, note)
-      error = ''
-      return true
-    } catch (e) {
-      if (e instanceof VaultError && e.kind === 'Conflict') {
-        if (confirm(`"${current}" changed on disk since you opened it.\nOverwrite with your version?`)) {
-          note = { ...note, mtime_ms: (await readNote(current)).mtime_ms }
-          return save()
-        }
-        note = await readNote(current)
-        draft = note.text
-        return true
-      }
-      error = message(e)
-      return false
-    }
-  }
-
-  async function canLeave(): Promise<boolean> {
-    if (!dirty) return true
-    const choice = await confirmUnsaved(`"${current}" has unsaved changes.`)
-    if (choice === 'cancel') return false
-    if (choice === 'discard') return true
-    return save()
-  }
-
-  async function create(name: string) {
-    if (!(await canLeave())) return
-    try {
-      const path = await createNote(name)
-      notes = await listNotes()
-      await choose(path)
-    } catch (e) { error = message(e) }
-  }
+    : vault ?? ''
 
   function message(e: unknown): string {
     if (e instanceof VaultError) {
@@ -1321,42 +1266,109 @@ Style: `.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); displa
     return String(e)
   }
 
-  onMount(() => {
-    const win = getCurrentWindow()
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!current || !note || !dirty) return true
+    try {
+      setNote(await writeNote(current, draft, note))
+      setError('')
+      return true
+    } catch (e) {
+      if (e instanceof VaultError && e.kind === 'Conflict') {
+        if (confirm(`"${current}" changed on disk since you opened it.\nOverwrite with your version?`)) {
+          setNote({ ...note, mtime_ms: (await readNote(current)).mtime_ms })
+          return false // the user presses save again; state now has the fresh mtime
+        }
+        const fresh = await readNote(current)
+        setNote(fresh)
+        setDraft(fresh.text)
+        return true
+      }
+      setError(message(e))
+      return false
+    }
+  }, [current, note, draft, dirty])
+
+  const canLeave = useCallback(async (): Promise<boolean> => {
+    if (!dirty) return true
+    const choice = await confirmUnsaved(`"${current}" has unsaved changes.`)
+    if (choice === 'cancel') return false
+    if (choice === 'discard') return true
+    return save()
+  }, [dirty, current, save])
+
+  async function openFolder() {
+    if (!(await canLeave())) return
+    const root = await openVault()
+    if (!root) return
+    setVault(root)
+    setNotes(await listNotes())
+    setCurrent(null); setNote(null); setDraft('')
+  }
+
+  async function choose(path: string) {
+    if (path === current || !(await canLeave())) return
+    try {
+      const n = await readNote(path)
+      setNote(n)
+      setDraft(n.text)
+      setCurrent(path)
+      setError('')
+    } catch (e) { setError(message(e)) }
+  }
+
+  async function create(name: string) {
+    if (!(await canLeave())) return
+    try {
+      const path = await createNote(name)
+      setNotes(await listNotes())
+      await choose(path)
+    } catch (e) { setError(message(e)) }
+  }
+
+  useEffect(() => {
     let unlisten: (() => void) | undefined
-    win.onCloseRequested(async (event) => {
-      if (await canLeave()) return  // allow close
-      event.preventDefault()
-    }).then((u) => (unlisten = u))
+    let disposed = false
+    getCurrentWindow().onCloseRequested(async (event) => {
+      if (!(await canLeave())) event.preventDefault()
+    }).then((u) => {
+      if (disposed) u()
+      else unlisten = u
+    })
     const key = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save() }
     }
     window.addEventListener('keydown', key)
-    return () => { unlisten?.(); window.removeEventListener('keydown', key) }
-  })
-</script>
+    return () => { disposed = true; unlisten?.(); window.removeEventListener('keydown', key) }
+  }, [canLeave, save])
 
-<ConfirmDialog />
-<div class="app">
-  <header>
-    <button onclick={openFolder}>Open Vault</button>
-    <span class="name">{current ?? (vault ? 'pick a note' : 'no vault open')}{dirty ? ' *' : ''}</span>
-    <button onclick={() => save()} disabled={!dirty}>Save</button>
-  </header>
-  {#if error}<p class="error">{error}</p>{/if}
-  <div class="body">
-    {#if vault}
-      <NoteList {notes} {current} onOpen={choose} onCreate={create} />
-    {/if}
-    <div class="editor-pane">
-      {#if note}<Editor value={note.text} onChange={(t) => (draft = t)} />{/if}
-    </div>
-    <div class="preview-pane">
-      {#if vault}<Preview source={draft} noteDir={noteDir} vaultRoot={vault} />{/if}
-    </div>
-  </div>
-</div>
+  return (
+    <>
+      <ConfirmDialog />
+      <div className="app">
+        <header>
+          <button onClick={openFolder}>Open Vault</button>
+          <span className="name">{current ?? (vault ? 'pick a note' : 'no vault open')}{dirty ? ' *' : ''}</span>
+          <button onClick={() => save()} disabled={!dirty}>Save</button>
+        </header>
+        {error && <p className="error">{error}</p>}
+        <div className="body">
+          {vault && <NoteList notes={notes} current={current} onOpen={choose} onCreate={create} />}
+          <div className="editor-pane">
+            {note && <Editor value={note.text} onChange={setDraft} />}
+          </div>
+          <div className="preview-pane">
+            {vault && <Preview source={draft} noteDir={noteDir} vaultRoot={vault} />}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
 ```
+
+Note the conflict path: after the user confirms overwrite, state is updated with the fresh mtime and `save` returns `false` without writing; pressing Save again writes. This keeps the write explicit and never silently overwrites.
+
+Because the editor component sets its document when `value` changes, and `value` is `note.text` (the last saved version), typing updates `draft` without touching `note.text`, so the editor is never re-set mid-typing.
 
 `onCloseRequested` comes from `@tauri-apps/api/window` and is covered by the `core:window:default` permission in the default capability.
 
@@ -1380,7 +1392,7 @@ Expected: check 0 errors; build exits 0; 9 markdown tests pass.
 - [ ] **Step 8: Commit**
 
 ```bash
-git add src/App.svelte src/app.css src/lib/NoteList.svelte src/lib/Preview.svelte src/lib/ConfirmDialog.svelte src/lib/confirm.ts
+git add src/App.tsx src/app.css src/lib/NoteList.tsx src/lib/Preview.tsx src/lib/ConfirmDialog.tsx src/lib/confirm.ts
 git commit -m "feat: full app shell with vault, editor, preview and unsaved-edit guards"
 ```
 

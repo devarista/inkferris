@@ -67,9 +67,8 @@ is on disk exactly as written.
 - Tauri v2, Rust backend, TypeScript frontend built with Vite. The app is
   Inkferris: window title and Tauri `productName` "Inkferris", crate and npm
   package `inkferris`, identifier `com.devarista.inkferris`.
-- Frontend framework: Svelte 5, for a small reactive UI with little
-  boilerplate. (Alternative: plain TypeScript. React only if the user wants
-  it.)
+- Frontend framework: React 19 with Vite. The user's choice: they have
+  React experience and will maintain this.
 - Editor: CodeMirror 6 with `@codemirror/lang-markdown`. Gives a real
   editing experience (selection, undo, syntax highlighting) without
   building an editor.
@@ -149,7 +148,7 @@ save-on-switch, per the non-goals.
 
 ## What's left to the builder
 
-- Exact Svelte component split and styling.
+- Exact React component split and styling.
 - Whether the file list is flat or recursive.
 - Debounce timing for the preview.
 - Whether to remember the last vault between launches.
