@@ -1,2 +1,6 @@
 /target
 *.md.bak
+.superpowers/
+node_modules/
+dist/
+src-tauri/target/
