@@ -41,6 +41,29 @@ pub fn read_note(path: &Path) -> Result<NoteFile, CommandError> {
     Ok(NoteFile { text, line_ending, has_bom, mtime_ms: mtime })
 }
 
+pub fn write_note(
+    path: &Path,
+    text: &str,
+    line_ending: &LineEnding,
+    has_bom: bool,
+    expected_mtime_ms: u64,
+) -> Result<u64, CommandError> {
+    if path.exists() && mtime_ms(path)? != expected_mtime_ms {
+        return Err(CommandError::Conflict);
+    }
+    let body = match line_ending {
+        LineEnding::Lf => text.to_string(),
+        LineEnding::Crlf => text.replace('\n', "\r\n"),
+    };
+    let mut out = Vec::new();
+    if has_bom {
+        out.extend_from_slice(b"\xEF\xBB\xBF");
+    }
+    out.extend_from_slice(body.as_bytes());
+    std::fs::write(path, out).map_err(|e| CommandError::Io(e.to_string()))?;
+    mtime_ms(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,5 +110,26 @@ mod tests {
     fn line_ending_serializes_as_lf_or_crlf() {
         assert_eq!(serde_json::to_string(&LineEnding::Lf).unwrap(), "\"LF\"");
         assert_eq!(serde_json::to_string(&LineEnding::Crlf).unwrap(), "\"CRLF\"");
+    }
+
+    #[test]
+    fn round_trip_preserves_crlf_and_bom() {
+        let p = tmp("roundtrip", b"\xEF\xBB\xBFa\r\nb\r\n");
+        let n = read_note(&p).unwrap();
+        // User edited: new line added, editor text is LF-only.
+        write_note(&p, "a\nb\nc\n", &n.line_ending, n.has_bom, n.mtime_ms).unwrap();
+        let on_disk = std::fs::read(&p).unwrap();
+        assert_eq!(on_disk, b"\xEF\xBB\xBFa\r\nb\r\nc\r\n");
+    }
+
+    #[test]
+    fn stale_mtime_is_a_conflict_and_leaves_file() {
+        let p = tmp("conflict", b"original\n");
+        let n = read_note(&p).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&p, b"changed by another editor\n").unwrap();
+        let err = write_note(&p, "mine\n", &n.line_ending, n.has_bom, n.mtime_ms).unwrap_err();
+        assert!(matches!(err, CommandError::Conflict));
+        assert_eq!(std::fs::read(&p).unwrap(), b"changed by another editor\n");
     }
 }
