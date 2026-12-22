@@ -8,12 +8,16 @@ marked.use({ gfm: true })
 // vault root when it starts with "/") and turn it into an asset URL.
 function resolveImage(src: string, noteDir: string, vaultRoot: string): string {
   if (/^(https?:|data:|asset:)/.test(src)) return src
-  const base = src.startsWith('/') ? vaultRoot : noteDir
-  const parts = (base.replace(/\\/g, '/') + '/' + src.replace(/^\//, '')).split('/')
+  const base = (src.startsWith('/') ? vaultRoot : noteDir).replace(/\\/g, '/')
+  const parts = (base + '/' + src.replace(/^\//, '')).split('/')
+  // `..` may never climb above the vault root, so a note cannot point the
+  // asset protocol at files outside the vault.
+  const floor = vaultRoot.replace(/\\/g, '/').split('/').filter((s) => s !== '' && s !== '.').length
   const out: string[] = []
   for (const p of parts) {
-    if (p === '..') out.pop()
-    else if (p !== '.' && p !== '') out.push(p)
+    if (p === '..') {
+      if (out.length > floor) out.pop()
+    } else if (p !== '.' && p !== '') out.push(p)
   }
   const abs = out.join('/')
   return convertFileSrc(abs)
@@ -26,6 +30,11 @@ export function renderMarkdown(source: string, noteDir: string, vaultRoot: strin
     const src = img.getAttribute('src')
     if (src) img.setAttribute('src', resolveImage(src, noteDir, vaultRoot))
   }
-  const clean = DOMPurify.sanitize(doc.body.innerHTML, { USE_PROFILES: { html: true } })
+  // Explicit URI allowlist: asset: must survive (local images), javascript:
+  // and friends must not (DOMPurify's default regex would strip asset:).
+  const clean = DOMPurify.sanitize(doc.body.innerHTML, {
+    USE_PROFILES: { html: true },
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|asset|data):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+  })
   return clean
 }
