@@ -1,2 +1,14 @@
 html, body, #app { height: 100%; margin: 0; }
 body { font-family: system-ui, sans-serif; }
+
+.app { display: flex; flex-direction: column; height: 100%; }
+header { display: flex; gap: .75rem; align-items: center; padding: .5rem .75rem; border-bottom: 1px solid #8884; }
+header .name { flex: 1; font-weight: 600; }
+.body { flex: 1; display: grid; grid-template-columns: 220px 1fr 1fr; min-height: 0; }
+.editor-pane, .preview-pane { min-width: 0; overflow: hidden; }
+.preview-pane { border-left: 1px solid #8884; overflow: auto; }
+.error { color: #c0392b; padding: 0 .75rem; }
+
+.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: grid; place-items: center; }
+.dialog { background: white; padding: 1rem 1.25rem; border-radius: 8px; min-width: 280px; }
+.dialog .actions { display: flex; gap: .5rem; justify-content: flex-end; }

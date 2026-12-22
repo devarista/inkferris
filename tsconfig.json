@@ -6,6 +6,7 @@
     "jsx": "react-jsx",
     "strict": true,
     "isolatedModules": true,
+    "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
