@@ -24,7 +24,7 @@ pub fn set_vault(
     path: PathBuf,
     app: tauri::AppHandle,
     state: State<'_, VaultState>,
-) -> Result<(), CommandError> {
+) -> Result<String, CommandError> {
     // dunce, not std::fs::canonicalize: std returns a `\\?\`-prefixed path on
     // Windows, which would not match the dunce-normalized paths vault::resolve
     // hands back (create_note strips the root off one of those).
@@ -39,8 +39,13 @@ pub fn set_vault(
     app.asset_protocol_scope()
         .allow_directory(&canon, true)
         .map_err(|e| CommandError::Io(e.to_string()))?;
+    // The caller keeps the canonical path as the vault it shows and compares
+    // against OS-dropped paths (a trailing slash or an 8.3 case would not
+    // match disk). Forward slashes, the same convention as every other path
+    // this API returns to the frontend.
+    let shown = canon.to_string_lossy().replace('\\', "/");
     vault::set_root(&state, canon);
-    Ok(())
+    Ok(shown)
 }
 
 /// Lists notes under `dir`. An entry that cannot be read (permissions, a file

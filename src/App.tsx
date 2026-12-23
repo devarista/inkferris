@@ -237,12 +237,13 @@ export default function App() {
     try {
       if (!isNotePath(first)) {
         // Anything that is not a note is treated as a folder, and set_vault
-        // rejects it plainly if it is not a directory.
-        await setVaultRoot(first)
+        // rejects it plainly if it is not a directory. It returns the
+        // canonical path, which is the vault the app shows and compares.
+        const root = await setVaultRoot(first)
         // The Rust root is set already: clear the old vault's note before
         // listing, so a failing listNotes cannot leave an editor bound to
         // another vault.
-        setVault(first)
+        setVault(root)
         setCurrent(null); setNote(null); setDraft('')
         setError('')
         setNotes(await listNotes())
@@ -254,9 +255,8 @@ export default function App() {
       // become the vault.
       const inside = vault ? relativeTo(parentPath(first), vault) : null
       if (inside === null) {
-        const parent = parentPath(first)
-        await setVaultRoot(parent)
-        setVault(parent)
+        const root = await setVaultRoot(parentPath(first))
+        setVault(root)
         setCurrent(null); setNote(null); setDraft('')
         setNotes(await listNotes())
         await openNote(baseName(first))
@@ -266,9 +266,15 @@ export default function App() {
     } catch (e) { setError(message(e)) }
   }
 
+  // openPathFromOs reports a failure through the error bar; canLeave() can
+  // reject or throw on its own (a save that fails on conflict-cancel or a
+  // write error), and that must not vanish either.
   async function drop(paths: string[]) {
-    if (!paths.length || !(await canLeave())) return
-    await openPathFromOs(paths[0])
+    if (!paths.length) return
+    try {
+      if (!(await canLeave())) return
+      await openPathFromOs(paths[0])
+    } catch (e) { setError(message(e)) }
   }
 
   // The keydown, close and drop handlers always see the latest state, without
@@ -288,17 +294,22 @@ export default function App() {
     })
     getCurrentWindow().onDragDropEvent((event) => {
       const p = event.payload
-      if (p.type === 'enter' || p.type === 'over') setDropActive(true)
-      if (p.type === 'leave') setDropActive(false)
+      // The overlay is shown only while a drag is over the window: any other
+      // payload (leave, drop, or one this app does not know) hides it, so it
+      // can never stay stuck on screen.
+      setDropActive(p.type === 'enter' || p.type === 'over')
       if (p.type === 'drop') {
-        setDropActive(false)
         // The OS path is absolute; open it (never copy it).
-        void latest.current.drop(p.paths)
+        void latest.current.drop(p.paths).catch((err) => console.error('drop', err))
       }
     }).then((u) => {
       if (disposed) u()
       else unlistenDrop = u
     })
+    // A drag that leaves the window while it loses focus may never send its
+    // own leave event.
+    const blur = () => setDropActive(false)
+    window.addEventListener('blur', blur)
     const key = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
       const k = e.key.toLowerCase()
@@ -322,6 +333,7 @@ export default function App() {
       unlisten?.()
       unlistenDrop?.()
       window.removeEventListener('keydown', key)
+      window.removeEventListener('blur', blur)
     }
   }, [])
 

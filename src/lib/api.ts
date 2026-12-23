@@ -32,13 +32,14 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
-export const setVault = (path: string) => call<void>('set_vault', { path })
+// Sets the vault root and returns its canonical path (the directory as the
+// backend resolved it), which is what the app shows and compares.
+export const setVault = (path: string) => call<string>('set_vault', { path })
 
 export async function openVault(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title: 'Open vault folder' })
   if (!picked) return null
-  await setVault(picked)
-  return picked
+  return setVault(picked)
 }
 
 export const listNotes = () => call<NoteEntry[]>('list_notes')
