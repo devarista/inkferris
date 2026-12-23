@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 
-export type NoteEntry = { path: string; name: string }
+export type NoteEntry = { path: string; name: string; kind: 'file' | 'dir' }
 export type LineEnding = 'LF' | 'CRLF'
 export type NoteFile = { text: string; line_ending: LineEnding; has_bom: boolean; mtime_ms: number }
 

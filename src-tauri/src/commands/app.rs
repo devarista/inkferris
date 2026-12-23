@@ -5,10 +5,27 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State};
 
+#[derive(Serialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum EntryKind {
+    File,
+    Dir,
+}
+
+impl EntryKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EntryKind::File => "file",
+            EntryKind::Dir => "dir",
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub struct NoteEntry {
     pub path: String,
     pub name: String,
+    pub kind: EntryKind,
 }
 
 #[tauri::command]
@@ -54,11 +71,13 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<NoteEntry>) -> Result<(), Command
         };
         let p = entry.path();
         if ft.is_dir() {
+            let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            out.push(NoteEntry { path: rel, name, kind: EntryKind::Dir });
             // A subdirectory that cannot be read is skipped for the same reason.
             let _ = walk(root, &p, out);
         } else if ft.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
             let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
-            out.push(NoteEntry { path: rel, name });
+            out.push(NoteEntry { path: rel, name, kind: EntryKind::File });
         }
     }
     Ok(())
@@ -160,7 +179,7 @@ mod tests {
         }
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        let paths: Vec<&str> = out.iter().map(|e| e.path.as_str()).collect();
+        let paths: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
         assert_eq!(paths, vec!["real.md"]);
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
@@ -179,7 +198,8 @@ mod tests {
         }
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        assert_eq!(out.len(), 1);
+        let files: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
+        assert_eq!(files, vec!["real.md"]);
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -192,7 +212,7 @@ mod tests {
         std::fs::write(root.join("not-a-note.txt"), b"x").unwrap();
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        let mut paths: Vec<&str> = out.iter().map(|e| e.path.as_str()).collect();
+        let mut paths: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
         paths.sort();
         assert_eq!(paths, vec!["NOTE.MD", "lower.md"]);
         let _ = std::fs::remove_dir_all(&root);
@@ -210,9 +230,22 @@ mod tests {
         }
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].path, "real.md");
+        let files: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
+        assert_eq!(files, vec!["real.md"]);
         let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn walk_lists_directories_and_files() {
+        let root = fresh_dir("walk-kinds");
+        std::fs::create_dir_all(root.join("sub/deep")).unwrap();
+        std::fs::write(root.join("a.md"), b"x").unwrap();
+        let mut out = Vec::new();
+        walk(&root, &root, &mut out).unwrap();
+        let mut rows: Vec<(&str, &str)> = out.iter().map(|e| (e.path.as_str(), e.kind.as_str())).collect();
+        rows.sort();
+        assert_eq!(rows, vec![("a.md", "file"), ("sub", "dir"), ("sub/deep", "dir")]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
