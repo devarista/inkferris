@@ -40,7 +40,15 @@ afterEach(() => {
 
 const base = {
   current: null, vault: 'D:/vault',
-  onOpen: () => {}, onCreate: () => {}, onCreateFolder: () => {}, onRename: () => {}, onOpenVault: () => {},
+  onOpen: () => {}, onCreate: () => {}, onCreateFolder: () => {}, onRename: () => {},
+  onMove: () => {}, onDelete: () => {}, onOpenVault: () => {},
+}
+
+// Drag events are dispatched as plain bubbling events: React maps them by
+// type, and the handlers must cope with a missing dataTransfer (jsdom has no
+// DragEvent), which is exactly what an untrusted environment gives them.
+function drag(target: Element, type: 'dragstart' | 'dragover' | 'drop' | 'dragend') {
+  act(() => target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })))
 }
 
 describe('NoteList', () => {
@@ -148,5 +156,100 @@ describe('NoteList', () => {
     act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(calls).toEqual([])
     expect(host!.querySelector('.note-item input')).toBeNull()
+  })
+
+  it('moves a dragged note onto a folder row', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'sub', name: 'sub', kind: 'dir' },
+          { path: 'a.md', name: 'a.md', kind: 'file' },
+        ]}
+        onMove={(p, to) => calls.push([p, to])}
+      />,
+    )
+    const row = host!.querySelector<HTMLElement>('.note-row')!
+    expect(row.draggable).toBe(true)
+    drag(row, 'dragstart')
+    drag(host!.querySelector<HTMLElement>('.folder-item')!, 'drop')
+    expect(calls).toEqual([['a.md', 'sub']])
+  })
+
+  it('moves a dragged folder onto the root zone', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'sub/deep', name: 'deep', kind: 'dir' }]}
+        onMove={(p, to) => calls.push([p, to])}
+      />,
+    )
+    drag(host!.querySelector<HTMLElement>('.folder-item')!, 'dragstart')
+    drag(host!.querySelector<HTMLElement>('.note-list')!, 'drop')
+    expect(calls).toEqual([['sub/deep', '']])
+  })
+
+  it('does not accept a drop on the entry being dragged', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'sub', name: 'sub', kind: 'dir' }]}
+        onMove={(p, to) => calls.push([p, to])}
+      />,
+    )
+    const folder = host!.querySelector<HTMLElement>('.folder-item')!
+    drag(folder, 'dragstart')
+    drag(folder, 'drop')
+    expect(calls).toEqual([])
+  })
+
+  it('does not move when the drop lands on a note row', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'a.md', name: 'a.md', kind: 'file' },
+          { path: 'b.md', name: 'b.md', kind: 'file' },
+        ]}
+        onMove={(p, to) => calls.push([p, to])}
+      />,
+    )
+    drag(host!.querySelectorAll<HTMLElement>('.note-row')[0], 'dragstart')
+    drag(host!.querySelectorAll<HTMLElement>('.note-row')[1], 'drop')
+    expect(calls).toEqual([])
+  })
+
+  it('deletes a note from its row action, asking in the row first', () => {
+    const calls: string[] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'a.md', name: 'a.md', kind: 'file' }]}
+        onDelete={(p) => calls.push(p)}
+      />,
+    )
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Delete a.md"]')!.click())
+    expect(calls).toEqual([])
+    const yes = host!.querySelector<HTMLButtonElement>('.note-row button.confirm-yes')!
+    act(() => yes.click())
+    expect(calls).toEqual(['a.md'])
+  })
+
+  it('deletes a folder from its row action', () => {
+    const calls: string[] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'sub', name: 'sub', kind: 'dir' }]}
+        onDelete={(p) => calls.push(p)}
+      />,
+    )
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Delete sub"]')!.click())
+    act(() => host!.querySelector<HTMLButtonElement>('.folder-item button.confirm-yes')!.click())
+    expect(calls).toEqual(['sub'])
   })
 })

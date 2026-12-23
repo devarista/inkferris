@@ -10,6 +10,13 @@ pub fn set_root(state: &VaultState, root: PathBuf) {
     *state.0.lock().unwrap() = Some(root);
 }
 
+/// The one open vault root, canonicalized the same way `resolve` does, so a
+/// path it returns can be compared against (or stripped from) resolved paths.
+pub fn root(state: &VaultState) -> Result<PathBuf, CommandError> {
+    let root = state.0.lock().unwrap().clone().ok_or(CommandError::NoVault)?;
+    dunce::canonicalize(&root).map_err(|e| CommandError::Io(e.to_string()))
+}
+
 pub fn resolve(state: &VaultState, path: &Path) -> Result<PathBuf, CommandError> {
     let root = state.0.lock().unwrap().clone().ok_or(CommandError::NoVault)?;
     let root = dunce::canonicalize(&root).map_err(|e| CommandError::Io(e.to_string()))?;

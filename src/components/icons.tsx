@@ -71,6 +71,14 @@ export const CloseIcon = (p: Props = {}) =>
 export const ChevronIcon = (p: Props = {}) =>
   svg(<path d="M9 6l6 6-6 6" />, p)
 
+export const TrashIcon = (p: Props = {}) =>
+  svg(<>
+    <path d="M4 7h16" />
+    <path d="M9.5 7V4.5h5V7" />
+    <path d="M6 7l1 13h10l1-13" />
+    <path d="M10 11v5.5M14 11v5.5" />
+  </>, p)
+
 export const AlertIcon = (p: Props = {}) =>
   svg(<>
     <path d="M12 4l9 16H3z" />

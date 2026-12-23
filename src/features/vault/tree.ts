@@ -37,3 +37,8 @@ export function renamedPath(open: string, from: string, to: string): string {
   if (open.startsWith(`${from}/`)) return to + open.slice(from.length)
   return open
 }
+
+// Where `open` lives after the entry at `from` was moved to `to`: the same
+// mapping as a rename (the entry itself, or everything under a moved folder),
+// with the same folder-boundary rule.
+export const movedPath = renamedPath

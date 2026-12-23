@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { openVault, listNotes, readNote, writeNote, createNote, createFolder, renameEntry, VaultError,
+import { openVault, listNotes, readNote, writeNote, createNote, createFolder, renameEntry,
+         moveEntry, deleteEntry, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
 import NoteList from './features/vault/NoteList'
-import { renamedPath } from './features/vault/tree'
+import { movedPath, renamedPath } from './features/vault/tree'
 import ConfirmDialog from './components/ConfirmDialog'
-import { confirmUnsaved, confirmConflict } from './lib/confirm'
+import { confirmUnsaved, confirmConflict, confirmTrash } from './lib/confirm'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlertIcon, CloseIcon, EditIcon, PanelIcon, ReadIcon, SaveIcon } from './components/icons'
 
@@ -196,6 +197,35 @@ export default function App() {
     } catch (e) { setError(message(e)) }
   }
 
+  // Move a note or folder into another folder. Like a rename, an open note
+  // inside the moved entry is guarded for unsaved edits and re-opened at the
+  // path the move produced.
+  async function move(path: string, newParent: string) {
+    const affected = current !== null && (current === path || current.startsWith(`${path}/`))
+    if (affected && !(await canLeave())) return
+    try {
+      const moved = await moveEntry(path, newParent)
+      setNotes(await listNotes())
+      if (affected && current !== null) await openNote(movedPath(current, path, moved))
+    } catch (e) { setError(message(e)) }
+  }
+
+  // Delete a note or folder to the OS trash. An open note inside the deleted
+  // entry gets the unsaved-edits dialog first (the trash is recoverable, but an
+  // unsaved draft is not); afterwards the editor is cleared, since its file is
+  // gone from the vault.
+  async function remove(path: string) {
+    const affected = current !== null && (current === path || current.startsWith(`${path}/`))
+    if (affected && !(await canLeave())) return
+    const choice = await confirmTrash(`Move "${path}" to the trash?`)
+    if (choice === 'cancel') return
+    try {
+      await deleteEntry(path)
+      setNotes(await listNotes())
+      if (affected) { setCurrent(null); setNote(null); setDraft('') }
+    } catch (e) { setError(message(e)) }
+  }
+
   // The keydown and close handlers always see the latest state, without
   // re-subscribing (and re-registering the Tauri listener) on every keystroke.
   const latest = useRef({ save, canLeave, mode, setMode, setRailOpen })
@@ -259,7 +289,8 @@ export default function App() {
           <NoteList
             notes={notes} current={current} vault={vault}
             dirtyPath={dirty ? current : null}
-            onOpen={choose} onCreate={create} onCreateFolder={makeFolder} onRename={rename} onOpenVault={openFolder}
+            onOpen={choose} onCreate={create} onCreateFolder={makeFolder} onRename={rename}
+            onMove={move} onDelete={remove} onOpenVault={openFolder}
           />
         </aside>
         <div className="rail-scrim" onClick={() => setRailOpen(false)} />

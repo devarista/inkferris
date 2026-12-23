@@ -118,8 +118,7 @@ pub fn create_folder(path: String, state: State<'_, VaultState>) -> Result<Strin
 
 /// The vault root, canonicalized the same way `vault::resolve` does.
 fn canonical_root(state: &VaultState) -> Result<PathBuf, CommandError> {
-    let root = state.0.lock().unwrap().clone().ok_or(CommandError::NoVault)?;
-    dunce::canonicalize(&root).map_err(|e| CommandError::Io(e.to_string()))
+    vault::root(state)
 }
 
 /// Creates `path` (and any missing parents) under the vault root, and returns
@@ -195,6 +194,51 @@ fn rename_entry_in(state: &VaultState, path: &str, new_name: &str) -> Result<Str
     }
     std::fs::rename(&full, &target).map_err(|e| CommandError::Io(e.to_string()))?;
     Ok(rel)
+}
+
+#[tauri::command]
+pub fn move_entry(path: String, new_parent: String, state: State<'_, VaultState>) -> Result<String, CommandError> {
+    move_entry_in(&state, &path, &new_parent)
+}
+
+/// Moves the note or folder at `path` into the folder `new_parent` ("" is the
+/// vault root) and returns its new vault-relative path. Both endpoints resolve
+/// through `vault::resolve`, so neither can escape the vault. A folder cannot
+/// be moved inside itself or one of its descendants (the rename would detach
+/// the subtree), and an occupied target is refused rather than overwritten.
+fn move_entry_in(state: &VaultState, path: &str, new_parent: &str) -> Result<String, CommandError> {
+    let from = vault::resolve(state, Path::new(path))?;
+    let parent = vault::resolve(state, Path::new(new_parent))?;
+    if !parent.is_dir() {
+        return Err(CommandError::Io("not a folder".into()));
+    }
+    let name = from.file_name().ok_or(CommandError::OutsideVault)?.to_owned();
+    let target = parent.join(&name);
+    if from.is_dir() && target.starts_with(&from) {
+        return Err(CommandError::OutsideVault);
+    }
+    if target.exists() {
+        return Err(CommandError::Io("already exists there".into()));
+    }
+    std::fs::rename(&from, &target).map_err(|e| CommandError::Io(e.to_string()))?;
+    Ok(target.strip_prefix(vault::root(state)?).unwrap().to_string_lossy().replace('\\', "/"))
+}
+
+#[tauri::command]
+pub fn delete_entry(path: String, state: State<'_, VaultState>) -> Result<(), CommandError> {
+    delete_entry_in(&state, &path)
+}
+
+/// Sends the note or folder at `path` to the OS trash (recoverable; never a
+/// hard delete) and returns nothing. The vault root itself is refused: a
+/// trashed vault would leave the app pointing at a folder that no longer
+/// exists.
+fn delete_entry_in(state: &VaultState, path: &str) -> Result<(), CommandError> {
+    if path.trim_matches('/').is_empty() {
+        return Err(CommandError::OutsideVault);
+    }
+    let full = vault::resolve(state, Path::new(path))?;
+    trash::delete(&full).map_err(|e| CommandError::Io(e.to_string()))
 }
 
 #[cfg(test)]
@@ -412,6 +456,27 @@ mod tests {
         assert!(root.join("x.md").exists());
         assert!(!root.join(".secret.md").exists());
         assert!(root.join("d").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn move_refuses_into_own_descendant() {
+        let root = fresh_dir("move");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        assert!(move_entry_in(&s, "a", "a/b").is_err());
+        assert_eq!(move_entry_in(&s, "a/b", "").unwrap(), "b");
+        assert!(root.join("b").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_refuses_the_vault_root() {
+        let root = fresh_dir("delete-root");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        assert!(delete_entry_in(&s, "").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 

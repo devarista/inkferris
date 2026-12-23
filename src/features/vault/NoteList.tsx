@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import type { NoteEntry } from '../../lib/api'
-import { EditIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon } from '../../components/icons'
+import { EditIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon, TrashIcon } from '../../components/icons'
 
 type Props = {
   notes: NoteEntry[]; current: string | null
@@ -10,6 +10,8 @@ type Props = {
   onCreate: (name: string, parent: string) => void
   onCreateFolder: (path: string) => void
   onRename: (path: string, newName: string) => void
+  onMove: (path: string, newParent: string) => void
+  onDelete: (path: string) => void
   onOpenVault: () => void
 }
 
@@ -34,11 +36,17 @@ function groupOf(path: string): string {
   return i === -1 ? '' : path.slice(0, i)
 }
 
-export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onCreate, onCreateFolder, onRename, onOpenVault }: Props) {
+export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onCreate, onCreateFolder, onRename, onMove, onDelete, onOpenVault }: Props) {
   const [query, setQuery] = useState('')
   const [composing, setComposing] = useState<Composing | null>(null)
   const [newName, setNewName] = useState('')
   const [renaming, setRenaming] = useState<Renaming | null>(null)
+  // The row being dragged, and the drop zone it is over (a folder path, or
+  // '·root' for the top-level zone).
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [over, setOver] = useState<string | null>(null)
+  // The row whose delete is waiting for its in-row confirmation.
+  const [confirming, setConfirming] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const renameInput = useRef<HTMLInputElement>(null)
 
@@ -81,6 +89,78 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     if (!name || name === oldTitle) return
     onRename(renaming.path, name)
   }
+
+  // Drag and drop: a row drags its vault-relative path; a folder row (or the
+  // root zone, the empty area of the list) accepts it. A folder cannot take
+  // itself, nor one of its own descendants (the Rust side refuses that too:
+  // this only keeps the outline from promising a drop that would then fail),
+  // and a drop into the folder the entry already lives in is a no-op.
+  const ROOT_ZONE = '·root'
+  const parentOf = (p: string) => p.split('/').slice(0, -1).join('/')
+  const canDrop = (target: string) => {
+    if (dragging === null || dragging === target) return false
+    const dest = target === ROOT_ZONE ? '' : target
+    if (dest === parentOf(dragging)) return false
+    return !(target !== ROOT_ZONE && dragging.startsWith(`${target}/`))
+  }
+
+  function dragStart(e: React.DragEvent, path: string) {
+    setDragging(path)
+    e.dataTransfer?.setData('text/plain', path)
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+  }
+
+  function dragEnd() {
+    setDragging(null)
+    setOver(null)
+  }
+
+  // Drops land on the innermost zone: a folder row stops the event, so the
+  // root zone underneath it does not also take the drop.
+  function dragOver(e: React.DragEvent, target: string) {
+    e.stopPropagation()
+    if (!canDrop(target)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+    setOver(target)
+  }
+
+  function drop(e: React.DragEvent, target: string) {
+    e.stopPropagation()
+    e.preventDefault()
+    const path = dragging
+    setDragging(null)
+    setOver(null)
+    if (path === null || !canDrop(target)) return
+    onMove(path, target === ROOT_ZONE ? '' : target)
+  }
+
+  // Delete asks in the row itself: a modal for every trash would be heavy,
+  // and the OS trash is recoverable anyway.
+  const deleteActions = (entry: NoteEntry) =>
+    confirming === entry.path ? (
+      <>
+        <button
+          className="row-action confirm-yes" onClick={() => { setConfirming(null); onDelete(entry.path) }}
+          title={`Move ${entry.path} to trash`} aria-label={`Confirm delete ${entry.path}`}
+        >
+          <TrashIcon size={13} />
+        </button>
+        <button
+          className="row-action confirm-no" onClick={() => setConfirming(null)}
+          title="Keep it" aria-label={`Cancel delete ${entry.path}`}
+        >
+          ×
+        </button>
+      </>
+    ) : (
+      <button
+        className="row-action" onClick={() => setConfirming(entry.path)}
+        title={`Delete ${entry.path}`} aria-label={`Delete ${entry.path}`}
+      >
+        <TrashIcon size={13} />
+      </button>
+    )
 
   const renameField = (
     <input
@@ -168,7 +248,13 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
         )}
       </div>
 
-      <nav className="note-list" aria-label="Notes">
+      <nav
+        className={`note-list${over === ROOT_ZONE ? ' drop-target' : ''}`}
+        aria-label="Notes"
+        onDragOver={(e) => dragOver(e, ROOT_ZONE)}
+        onDragLeave={() => setOver((o) => (o === ROOT_ZONE ? null : o))}
+        onDrop={(e) => drop(e, ROOT_ZONE)}
+      >
         {!vault && (
           <div className="rail-empty">
             <p>No vault open.</p>
@@ -187,7 +273,17 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
           </div>
         )}
         {folders.map((f) => (
-          <div key={f.path} className="folder-item" title={f.path}>
+          <div
+            key={f.path}
+            className={`folder-item${over === f.path ? ' drop-target' : ''}${dragging === f.path ? ' dragging' : ''}`}
+            title={f.path}
+            draggable={renaming?.path !== f.path}
+            onDragStart={(e) => dragStart(e, f.path)}
+            onDragEnd={dragEnd}
+            onDragOver={(e) => dragOver(e, f.path)}
+            onDragLeave={() => setOver((o) => (o === f.path ? null : o))}
+            onDrop={(e) => drop(e, f.path)}
+          >
             <span className="name">
               <FolderIcon size={13} />
               {renaming?.path === f.path ? renameField : <span>{f.path}</span>}
@@ -206,6 +302,7 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
                 >
                   <PlusIcon size={13} />
                 </button>
+                {deleteActions(f)}
               </>
             )}
           </div>
@@ -228,21 +325,34 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
                 )
               }
               return (
-                <button
+                <div
                   key={n.path}
-                  className={`note-item${active ? ' active' : ''}`}
-                  onClick={() => onOpen(n.path)}
-                  onDoubleClick={() => startRename(n)}
-                  onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startRename(n) } }}
-                  aria-current={active ? 'true' : undefined}
-                  title={n.path}
+                  className={`note-row${over === n.path ? ' drop-target' : ''}${dragging === n.path ? ' dragging' : ''}`}
+                  draggable
+                  onDragStart={(e) => dragStart(e, n.path)}
+                  onDragEnd={dragEnd}
+                  // A note is not a folder: it takes the drag only to stop the
+                  // root zone underneath from claiming it (a drop onto a note
+                  // must not silently mean "move to the vault root").
+                  onDragOver={(e) => e.stopPropagation()}
+                  onDrop={(e) => { e.stopPropagation(); dragEnd() }}
                 >
-                  <span className="title">
-                    <span>{title}</span>
-                    {dirtyPath === n.path && <span className="dirty" aria-label="unsaved changes" />}
-                  </span>
-                  {dir && <span className="dir">{dir}</span>}
-                </button>
+                  <button
+                    className={`note-item${active ? ' active' : ''}`}
+                    onClick={() => onOpen(n.path)}
+                    onDoubleClick={() => startRename(n)}
+                    onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startRename(n) } }}
+                    aria-current={active ? 'true' : undefined}
+                    title={n.path}
+                  >
+                    <span className="title">
+                      <span>{title}</span>
+                      {dirtyPath === n.path && <span className="dirty" aria-label="unsaved changes" />}
+                    </span>
+                    {dir && <span className="dir">{dir}</span>}
+                  </button>
+                  <span className="row-actions">{deleteActions(n)}</span>
+                </div>
               )
             })}
           </div>

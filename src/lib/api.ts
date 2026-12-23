@@ -55,3 +55,7 @@ export const createNote = (name: string, parent: string) => call<string>('create
 export const createFolder = (path: string) => call<string>('create_folder', { path })
 
 export const renameEntry = (path: string, newName: string) => call<string>('rename_entry', { path, newName })
+
+export const moveEntry = (path: string, newParent: string) => call<string>('move_entry', { path, newParent })
+
+export const deleteEntry = (path: string) => call<void>('delete_entry', { path })
