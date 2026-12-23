@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { openVault, setVault as setVaultRoot, listNotes, readNote, writeNote, createNote, createFolder, renameEntry,
          moveEntry, deleteEntry, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
-import { baseName, isNotePath, normalizePath, parentPath, samePath } from './lib/osPath'
+import { baseName, isNotePath, normalizePath, parentPath, relativeTo } from './lib/osPath'
 import NoteList from './features/vault/NoteList'
 import { movedPath, renamedPath } from './features/vault/tree'
 import ConfirmDialog from './components/ConfirmDialog'
@@ -248,15 +248,21 @@ export default function App() {
         setNotes(await listNotes())
         return
       }
-      const parent = parentPath(first)
-      if (!vault || !samePath(parent, vault)) {
-        // A note outside the open vault: its folder becomes the vault.
+      // Open it right away: a note already inside the open vault (at its root
+      // or under a subfolder) keeps that vault and opens by a vault-relative
+      // path. Only with no vault, or a note outside it, does the note's folder
+      // become the vault.
+      const inside = vault ? relativeTo(parentPath(first), vault) : null
+      if (inside === null) {
+        const parent = parentPath(first)
         await setVaultRoot(parent)
         setVault(parent)
         setCurrent(null); setNote(null); setDraft('')
         setNotes(await listNotes())
+        await openNote(baseName(first))
+        return
       }
-      await openNote(baseName(first)) // vault-relative path
+      await openNote([inside, baseName(first)].filter(Boolean).join('/'))
     } catch (e) { setError(message(e)) }
   }
 

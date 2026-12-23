@@ -31,12 +31,16 @@ export function baseName(p: string): string {
   return n.slice(n.lastIndexOf('/') + 1)
 }
 
-// Whether two paths name the same location, ignoring case (Windows and macOS
-// filesystems are case-insensitive) and a trailing separator.
-export function samePath(a: string, b: string): boolean {
-  const trim = (p: string) => {
-    const n = normalizePath(p)
-    return (n.length > 1 ? n.replace(/\/+$/, '') : n).toLowerCase()
-  }
-  return trim(a) === trim(b)
+// The path of `p` relative to `root` ('' when they are the same folder), or
+// null when `p` is not `root` or under it. Case-insensitive (Windows and macOS
+// filesystems are), trailing separators ignored, and a shared prefix that is
+// not a folder boundary ('a' vs 'ab') does not count as inside. The returned
+// path keeps the original case of `p`.
+export function relativeTo(p: string, root: string): string | null {
+  const norm = (s: string) => normalizePath(s).replace(/\/+$/, '')
+  const r = norm(root)
+  const n = norm(p)
+  if (n.toLowerCase() === r.toLowerCase()) return ''
+  if (!n.toLowerCase().startsWith(r.toLowerCase() + '/')) return null
+  return n.slice(r.length + 1)
 }

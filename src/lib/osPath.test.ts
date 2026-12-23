@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { baseName, isNotePath, normalizePath, parentPath, samePath } from './osPath'
+import { baseName, isNotePath, normalizePath, parentPath, relativeTo } from './osPath'
 
 describe('normalizePath', () => {
   it('turns Windows separators into forward slashes', () => {
@@ -52,17 +52,27 @@ describe('baseName', () => {
   })
 })
 
-describe('samePath', () => {
-  it('compares case-insensitively across separators', () => {
-    expect(samePath('C:\\Users\\Me\\Vault', 'c:/users/me/vault')).toBe(true)
+describe('relativeTo', () => {
+  it('is empty when the paths name the same folder, case and separators aside', () => {
+    expect(relativeTo('C:\\Users\\Me\\Vault', 'c:/users/me/vault')).toBe('')
   })
-  it('ignores a trailing separator', () => {
-    expect(samePath('C:/v/', 'C:/v')).toBe(true)
+  it('returns the subfolder path for a note folder inside the vault', () => {
+    expect(relativeTo('C:\\v\\sub\\deep', 'C:/v')).toBe('sub/deep')
   })
-  it('keeps a drive root distinct from its content', () => {
-    expect(samePath('C:/', 'C:/v')).toBe(false)
+  it('ignores a trailing separator on the root', () => {
+    expect(relativeTo('C:/v/sub', 'C:/v/')).toBe('sub')
   })
-  it('does not treat a shared prefix as the same folder', () => {
-    expect(samePath('C:/v', 'C:/vault')).toBe(false)
+  it('keeps the original case of the relative path', () => {
+    expect(relativeTo('C:/Vault/Sub', 'c:/vault')).toBe('Sub')
+  })
+  it('treats a drive root as an ancestor of everything on it', () => {
+    expect(relativeTo('C:/v/sub', 'C:/')).toBe('v/sub')
+    expect(relativeTo('/home/me', '/')).toBe('home/me')
+  })
+  it('is null for a path outside the root', () => {
+    expect(relativeTo('C:/other/sub', 'C:/v')).toBeNull()
+  })
+  it('does not treat a shared prefix as inside', () => {
+    expect(relativeTo('C:/vault/x', 'C:/v')).toBeNull()
   })
 })
