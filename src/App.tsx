@@ -1,13 +1,17 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { openVault, listNotes, readNote, writeNote, createNote, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
-// Explicit .tsx: on Windows, './lib/Editor' is ambiguous with './lib/editor'.
-import Editor from './lib/Editor.tsx'
-import Preview from './lib/Preview'
 import NoteList from './lib/NoteList'
 import ConfirmDialog from './lib/ConfirmDialog'
 import { confirmUnsaved, confirmConflict } from './lib/confirm'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+
+// Code splitting: the editor (CodeMirror) and the preview (marked +
+// DOMPurify) are the heavy dependencies and load only when a vault/note
+// needs them, so the shell paints first. Explicit .tsx path: on Windows,
+// './lib/Editor' is ambiguous with './lib/editor'.
+const Editor = lazy(() => import('./lib/Editor.tsx'))
+const Preview = lazy(() => import('./lib/Preview'))
 
 export default function App() {
   const [vault, setVault] = useState<string | null>(null)
@@ -202,10 +206,18 @@ export default function App() {
           <div className="editor-pane">
             {/* Keyed by note: a new note gets a fresh view, so undo cannot
                 restore the previous note's text into this one. */}
-            {note && <Editor key={current ?? ''} value={note.text} loadKey={loadKey} onChange={setDraft} />}
+            {note && (
+              <Suspense fallback={null}>
+                <Editor key={current ?? ''} value={note.text} loadKey={loadKey} onChange={setDraft} />
+              </Suspense>
+            )}
           </div>
           <div className="preview-pane">
-            {vault && <Preview source={draft} noteDir={noteDir} vaultRoot={vault} onOpenNote={choose} />}
+            {vault && (
+              <Suspense fallback={null}>
+                <Preview source={draft} noteDir={noteDir} vaultRoot={vault} onOpenNote={choose} />
+              </Suspense>
+            )}
           </div>
         </div>
       </div>
