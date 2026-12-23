@@ -31,9 +31,12 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   const [newName, setNewName] = useState('')
   const input = useRef<HTMLInputElement>(null)
 
+  // Directories come back in the listing for the folder tree; the list shows notes only.
+  const files = useMemo(() => notes.filter((n) => n.kind === 'file'), [notes])
+
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const kept = q ? notes.filter((n) => n.path.toLowerCase().includes(q)) : notes
+    const kept = q ? files.filter((n) => n.path.toLowerCase().includes(q)) : files
     const map = new Map<string, NoteEntry[]>()
     for (const n of kept) {
       const g = groupOf(n.path)
@@ -42,7 +45,7 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
       else map.set(g, [n])
     }
     return [...map.entries()]
-  }, [notes, query])
+  }, [files, query])
 
   function startCreate() {
     setCreating(true)
@@ -154,7 +157,7 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
       </nav>
 
       <div className="rail-foot">
-        <span>{notes.length} note{notes.length === 1 ? '' : 's'}</span>
+        <span>{files.length} note{files.length === 1 ? '' : 's'}</span>
         <span><kbd>Ctrl</kbd> <kbd>B</kbd> rail</span>
       </div>
     </div>

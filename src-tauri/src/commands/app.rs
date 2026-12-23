@@ -12,15 +12,6 @@ pub enum EntryKind {
     Dir,
 }
 
-impl EntryKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            EntryKind::File => "file",
-            EntryKind::Dir => "dir",
-        }
-    }
-}
-
 #[derive(Serialize)]
 pub struct NoteEntry {
     pub path: String,
@@ -179,7 +170,7 @@ mod tests {
         }
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        let paths: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
+        let paths: Vec<&str> = out.iter().filter(|e| matches!(e.kind, EntryKind::File)).map(|e| e.path.as_str()).collect();
         assert_eq!(paths, vec!["real.md"]);
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
@@ -198,7 +189,7 @@ mod tests {
         }
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        let files: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
+        let files: Vec<&str> = out.iter().filter(|e| matches!(e.kind, EntryKind::File)).map(|e| e.path.as_str()).collect();
         assert_eq!(files, vec!["real.md"]);
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
@@ -212,7 +203,7 @@ mod tests {
         std::fs::write(root.join("not-a-note.txt"), b"x").unwrap();
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        let mut paths: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
+        let mut paths: Vec<&str> = out.iter().filter(|e| matches!(e.kind, EntryKind::File)).map(|e| e.path.as_str()).collect();
         paths.sort();
         assert_eq!(paths, vec!["NOTE.MD", "lower.md"]);
         let _ = std::fs::remove_dir_all(&root);
@@ -230,7 +221,7 @@ mod tests {
         }
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        let files: Vec<&str> = out.iter().filter(|e| e.kind.as_str() == "file").map(|e| e.path.as_str()).collect();
+        let files: Vec<&str> = out.iter().filter(|e| matches!(e.kind, EntryKind::File)).map(|e| e.path.as_str()).collect();
         assert_eq!(files, vec!["real.md"]);
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
@@ -243,9 +234,20 @@ mod tests {
         std::fs::write(root.join("a.md"), b"x").unwrap();
         let mut out = Vec::new();
         walk(&root, &root, &mut out).unwrap();
-        let mut rows: Vec<(&str, &str)> = out.iter().map(|e| (e.path.as_str(), e.kind.as_str())).collect();
-        rows.sort();
-        assert_eq!(rows, vec![("a.md", "file"), ("sub", "dir"), ("sub/deep", "dir")]);
+        // Asserted on the serialized value: the `"file" | "dir"` wire contract is
+        // what the TS mirror in src/lib/api.ts depends on, not the Rust enum.
+        let mut rows: Vec<(String, serde_json::Value)> =
+            out.iter().map(|e| (e.path.clone(), serde_json::to_value(e).unwrap())).collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let rows: Vec<serde_json::Value> = rows.into_iter().map(|(_, v)| v).collect();
+        assert_eq!(
+            rows,
+            vec![
+                serde_json::json!({"path": "a.md", "name": "a.md", "kind": "file"}),
+                serde_json::json!({"path": "sub", "name": "sub", "kind": "dir"}),
+                serde_json::json!({"path": "sub/deep", "name": "deep", "kind": "dir"}),
+            ]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
