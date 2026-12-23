@@ -414,6 +414,26 @@ kbd {
 .cm-editor .tok-number { color: var(--ferric-ink); }
 .cm-editor .tok-punctuation { color: var(--ink-4); }
 
+/* ---------- OS drop overlay ---------- */
+/* While files are dragged over the window: a tinted field with a dashed
+   ferric edge, and a card naming what a drop will do. Pure feedback for a
+   native drag, so it must never intercept the drop itself. */
+.drop-overlay {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center;
+  background: var(--ferric-tint);
+  border: 2px dashed var(--ferric);
+  pointer-events: none;
+}
+.drop-card {
+  background: var(--paper-2); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 18px 24px;
+  font-family: var(--font-prose); font-size: 17px; letter-spacing: -.01em;
+  text-wrap: balance; text-align: center; max-width: 360px;
+}
+
 /* ---------- dialogs ---------- */
 .overlay {
   position: fixed; inset: 0; z-index: 50;

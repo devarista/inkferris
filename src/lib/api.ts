@@ -32,10 +32,12 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
+export const setVault = (path: string) => call<void>('set_vault', { path })
+
 export async function openVault(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title: 'Open vault folder' })
   if (!picked) return null
-  await call<void>('set_vault', { path: picked })
+  await setVault(picked)
   return picked
 }
 

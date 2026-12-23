@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { openVault, listNotes, readNote, writeNote, createNote, createFolder, renameEntry,
+import { openVault, setVault as setVaultRoot, listNotes, readNote, writeNote, createNote, createFolder, renameEntry,
          moveEntry, deleteEntry, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
+import { baseName, isNotePath, normalizePath, parentPath, samePath } from './lib/osPath'
 import NoteList from './features/vault/NoteList'
 import { movedPath, renamedPath } from './features/vault/tree'
 import ConfirmDialog from './components/ConfirmDialog'
@@ -27,6 +28,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [mode, setMode] = useState<Mode>('read')
   const [railOpen, setRailOpen] = useState(true)
+  const [dropActive, setDropActive] = useState(false)
   const dirty = note !== null && draft !== note.text
 
   // Async flows re-read state through a ref after an await: the closure's
@@ -226,19 +228,70 @@ export default function App() {
     } catch (e) { setError(message(e)) }
   }
 
-  // The keydown and close handlers always see the latest state, without
-  // re-subscribing (and re-registering the Tauri listener) on every keystroke.
-  const latest = useRef({ save, canLeave, mode, setMode, setRailOpen })
-  latest.current = { save, canLeave, mode, setMode, setRailOpen }
+  // Open a path dropped from the OS (absolute, native separators). A folder
+  // becomes the vault; a .md file opens as a note, with its folder becoming
+  // the vault first if the note lives elsewhere. The file is opened in place,
+  // never copied. No unsaved-edit guard: the caller (drop) decides first.
+  async function openPathFromOs(absPath: string) {
+    const first = normalizePath(absPath)
+    try {
+      if (!isNotePath(first)) {
+        // Anything that is not a note is treated as a folder, and set_vault
+        // rejects it plainly if it is not a directory.
+        await setVaultRoot(first)
+        // The Rust root is set already: clear the old vault's note before
+        // listing, so a failing listNotes cannot leave an editor bound to
+        // another vault.
+        setVault(first)
+        setCurrent(null); setNote(null); setDraft('')
+        setError('')
+        setNotes(await listNotes())
+        return
+      }
+      const parent = parentPath(first)
+      if (!vault || !samePath(parent, vault)) {
+        // A note outside the open vault: its folder becomes the vault.
+        await setVaultRoot(parent)
+        setVault(parent)
+        setCurrent(null); setNote(null); setDraft('')
+        setNotes(await listNotes())
+      }
+      await openNote(baseName(first)) // vault-relative path
+    } catch (e) { setError(message(e)) }
+  }
+
+  async function drop(paths: string[]) {
+    if (!paths.length || !(await canLeave())) return
+    await openPathFromOs(paths[0])
+  }
+
+  // The keydown, close and drop handlers always see the latest state, without
+  // re-subscribing (and re-registering the Tauri listeners) on every keystroke.
+  const latest = useRef({ save, canLeave, mode, setMode, setRailOpen, drop })
+  latest.current = { save, canLeave, mode, setMode, setRailOpen, drop }
 
   useEffect(() => {
     let unlisten: (() => void) | undefined
+    let unlistenDrop: (() => void) | undefined
     let disposed = false
     getCurrentWindow().onCloseRequested(async (event) => {
       if (!(await latest.current.canLeave())) event.preventDefault()
     }).then((u) => {
       if (disposed) u()
       else unlisten = u
+    })
+    getCurrentWindow().onDragDropEvent((event) => {
+      const p = event.payload
+      if (p.type === 'enter' || p.type === 'over') setDropActive(true)
+      if (p.type === 'leave') setDropActive(false)
+      if (p.type === 'drop') {
+        setDropActive(false)
+        // The OS path is absolute; open it (never copy it).
+        void latest.current.drop(p.paths)
+      }
+    }).then((u) => {
+      if (disposed) u()
+      else unlistenDrop = u
     })
     const key = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
@@ -258,7 +311,12 @@ export default function App() {
       }
     }
     window.addEventListener('keydown', key)
-    return () => { disposed = true; unlisten?.(); window.removeEventListener('keydown', key) }
+    return () => {
+      disposed = true
+      unlisten?.()
+      unlistenDrop?.()
+      window.removeEventListener('keydown', key)
+    }
   }, [])
 
   // The palette follows the OS: light in daylight, dark at night.
@@ -284,6 +342,11 @@ export default function App() {
   return (
     <>
       <ConfirmDialog />
+      {dropActive && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-card">Drop a folder to open it as the vault, or a note to open it</div>
+        </div>
+      )}
       <div className={`app${railOpen ? '' : ' rail-hidden'}`}>
         <aside className="rail">
           <NoteList
