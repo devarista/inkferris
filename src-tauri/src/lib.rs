@@ -17,13 +17,13 @@ pub fn run() {
       Ok(())
     })
     .plugin(tauri_plugin_dialog::init())
-    .manage(vault::VaultState::default())
+    .manage(vault::root::VaultState::default())
     .invoke_handler(tauri::generate_handler![
-      commands::set_vault,
-      commands::list_notes,
-      commands::read_note,
-      commands::write_note,
-      commands::create_note
+      commands::app::set_vault,
+      commands::app::list_notes,
+      commands::app::read_note,
+      commands::app::write_note,
+      commands::app::create_note
     ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");

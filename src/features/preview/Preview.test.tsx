@@ -79,6 +79,32 @@ describe('Preview links', () => {
     expect(onOpenNote).not.toHaveBeenCalled()
   })
 
+  it('asks to edit when the prose is clicked, but not when text is selected', async () => {
+    const onEdit = vi.fn()
+    mount({ source: 'plain words', noteDir: 'D:/vault', vaultRoot: 'D:/vault', onEdit })
+    await settled()
+    const p = host!.querySelector('p')!
+    p.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    // A selection in progress is not a request to edit.
+    const range = document.createRange()
+    range.selectNodeContents(p)
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+    p.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(onEdit).toHaveBeenCalledTimes(1)
+    sel.removeAllRanges()
+  })
+
+  it('does not ask to edit when a link is clicked', async () => {
+    const onEdit = vi.fn()
+    mount({ source: SOURCE, noteDir: 'D:/vault/notes', vaultRoot: 'D:/vault', onEdit })
+    await settled()
+    link('ext').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(onEdit).not.toHaveBeenCalled()
+  })
+
   it('still intercepts links when no note opener is given', async () => {
     mount({ source: SOURCE, noteDir: 'D:/vault/notes', vaultRoot: 'D:/vault' })
     await settled()

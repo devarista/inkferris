@@ -1,6 +1,6 @@
 use crate::errors::CommandError;
-use crate::note::{self, LineEnding, NoteFile};
-use crate::vault::{self, VaultState};
+use crate::note::file::{self as note, LineEnding, NoteFile};
+use crate::vault::root::{self as vault, VaultState};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use tauri::{Manager, State};

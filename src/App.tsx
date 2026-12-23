@@ -1,17 +1,19 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { openVault, listNotes, readNote, writeNote, createNote, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
-import NoteList from './lib/NoteList'
-import ConfirmDialog from './lib/ConfirmDialog'
+import NoteList from './features/vault/NoteList'
+import ConfirmDialog from './components/ConfirmDialog'
 import { confirmUnsaved, confirmConflict } from './lib/confirm'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { AlertIcon, CloseIcon, EditIcon, PanelIcon, ReadIcon, SaveIcon } from './components/icons'
 
 // Code splitting: the editor (CodeMirror) and the preview (marked +
 // DOMPurify) are the heavy dependencies and load only when a vault/note
-// needs them, so the shell paints first. Explicit .tsx path: on Windows,
-// './lib/Editor' is ambiguous with './lib/editor'.
-const Editor = lazy(() => import('./lib/Editor.tsx'))
-const Preview = lazy(() => import('./lib/Preview'))
+// needs them, so the shell paints first.
+const Editor = lazy(() => import('./features/editor/Editor'))
+const Preview = lazy(() => import('./features/preview/Preview'))
+
+type Mode = 'read' | 'edit'
 
 export default function App() {
   const [vault, setVault] = useState<string | null>(null)
@@ -21,6 +23,8 @@ export default function App() {
   const [draft, setDraft] = useState('')                        // editor text
   const [loadKey, setLoadKey] = useState(0)                     // bumps on an explicit load
   const [error, setError] = useState('')
+  const [mode, setMode] = useState<Mode>('read')
+  const [railOpen, setRailOpen] = useState(true)
   const dirty = note !== null && draft !== note.text
 
   // Async flows re-read state through a ref after an await: the closure's
@@ -163,13 +167,14 @@ export default function App() {
       const path = await createNote(name)
       setNotes(await listNotes())
       await openNote(path) // the guard above already ran; do not prompt twice
+      setMode('edit')      // a brand-new note is empty: land where it can be written
     } catch (e) { setError(message(e)) }
   }
 
   // The keydown and close handlers always see the latest state, without
   // re-subscribing (and re-registering the Tauri listener) on every keystroke.
-  const latest = useRef({ save, canLeave })
-  latest.current = { save, canLeave }
+  const latest = useRef({ save, canLeave, mode, setMode, setRailOpen })
+  latest.current = { save, canLeave, mode, setMode, setRailOpen }
 
   useEffect(() => {
     let unlisten: (() => void) | undefined
@@ -181,44 +186,156 @@ export default function App() {
       else unlisten = u
     })
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const mod = e.ctrlKey || e.metaKey
+      const k = e.key.toLowerCase()
+      if (mod && k === 's') {
         e.preventDefault()
         // save() reports failures through the error bar; never float the promise.
         latest.current.save().catch((err) => console.error('save', err))
+      }
+      if (mod && k === 'b') {
+        e.preventDefault()
+        latest.current.setRailOpen((o) => !o)
+      }
+      if (mod && k === 'e') {
+        e.preventDefault()
+        latest.current.setMode(latest.current.mode === 'edit' ? 'read' : 'edit')
       }
     }
     window.addEventListener('keydown', key)
     return () => { disposed = true; unlisten?.(); window.removeEventListener('keydown', key) }
   }, [])
 
+  // The palette follows the OS: light in daylight, dark at night.
+  useEffect(() => {
+    const root = document.documentElement
+    // A theme already set on the element (by a host or a preview harness) wins.
+    const pinned = () => root.hasAttribute('data-theme-pinned')
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const apply = () => {
+      if (!pinned()) root.setAttribute('data-theme', mq.matches ? 'dark' : 'light')
+    }
+    apply()
+    mq.addEventListener('change', apply)
+    return () => mq.removeEventListener('change', apply)
+  }, [])
+
+  const noteTitle = useMemo(() => current ? (current.split('/').pop() ?? '').replace(/\.md$/i, '') : '', [current])
+  const segments = useMemo(() => current ? current.split('/') : [], [current])
+
+  const canEdit = note !== null
+  const shown: Mode = canEdit ? mode : 'read'
+
   return (
     <>
       <ConfirmDialog />
-      <div className="app">
-        <header>
-          <button onClick={openFolder}>Open Vault</button>
-          <span className="name">{current ?? (vault ? 'pick a note' : 'no vault open')}{dirty ? ' *' : ''}</span>
-          <button onClick={() => save()} disabled={!dirty}>Save</button>
-        </header>
-        {error && <p className="error">{error}</p>}
-        <div className="body">
-          {vault && <NoteList notes={notes} current={current} onOpen={choose} onCreate={create} />}
-          <div className="editor-pane">
-            {/* Keyed by note: a new note gets a fresh view, so undo cannot
-                restore the previous note's text into this one. */}
-            {note && (
-              <Suspense fallback={null}>
-                <Editor key={current ?? ''} value={note.text} loadKey={loadKey} onChange={setDraft} />
-              </Suspense>
+      <div className={`app${railOpen ? '' : ' rail-hidden'}`}>
+        <aside className="rail">
+          <NoteList
+            notes={notes} current={current} vault={vault}
+            dirtyPath={dirty ? current : null}
+            onOpen={choose} onCreate={create} onOpenVault={openFolder}
+          />
+        </aside>
+        <div className="rail-scrim" onClick={() => setRailOpen(false)} />
+
+        <div className="main">
+          <header className="topbar">
+            <button className="btn icon" onClick={() => setRailOpen((o) => !o)} title="Toggle notes rail (Ctrl+B)" aria-label="Toggle notes rail">
+              <PanelIcon />
+            </button>
+            <div className="crumbs">
+              {current ? segments.map((s, i) => (
+                <span key={i} style={{ display: 'contents' }}>
+                  {i > 0 && <span className="sep">/</span>}
+                  <span className={`seg${i === segments.length - 1 ? ' here' : ''}`}>
+                    {i === segments.length - 1 ? noteTitle : s}
+                  </span>
+                </span>
+              )) : (
+                <span className="seg">{vault ? 'Pick a note' : 'No vault open'}</span>
+              )}
+            </div>
+
+            {canEdit && (
+              <div className="segmented" role="group" aria-label="View">
+                <button aria-pressed={shown === 'read'} onClick={() => setMode('read')} title="Read (Ctrl+E)">
+                  <ReadIcon size={13} /> Read
+                </button>
+                <button aria-pressed={shown === 'edit'} onClick={() => setMode('edit')} title="Edit source (Ctrl+E)">
+                  <EditIcon size={13} /> Edit
+                </button>
+              </div>
             )}
-          </div>
-          <div className="preview-pane">
-            {vault && (
+
+            <span className={`save-state${dirty ? '' : ' saved'}`}>
+              <span className="flag" />
+              {dirty ? 'Unsaved' : note ? 'Saved' : ''}
+            </span>
+            <button className="btn" onClick={() => save()} disabled={!dirty} title="Save (Ctrl+S)">
+              <SaveIcon /> Save
+            </button>
+          </header>
+
+          {error && (
+            <div className="error-bar" role="alert">
+              <AlertIcon />
+              <span>{error}</span>
+              <button onClick={() => setError('')} aria-label="Dismiss error"><CloseIcon size={14} /></button>
+            </div>
+          )}
+
+          {!vault ? (
+            <div className="page-scroll">
+              <div className="welcome">
+                <p className="eyebrow">Local-first notebook</p>
+                <h1>Your notes, as plain files on your desk.</h1>
+                <p>Inkferris reads and writes ordinary Markdown files in a folder you own. No database, no account, no sync: open a vault and start writing.</p>
+                <button className="btn primary" onClick={openFolder} style={{ height: 34, padding: '0 16px' }}>
+                  Open a vault
+                </button>
+                <div className="keys" style={{ marginTop: 28 }}>
+                  <span className="k"><kbd>Ctrl</kbd> <kbd>S</kbd></span><span>Save the current note</span>
+                  <span className="k"><kbd>Ctrl</kbd> <kbd>E</kbd></span><span>Switch between reading and editing</span>
+                  <span className="k"><kbd>Ctrl</kbd> <kbd>B</kbd></span><span>Show or hide the notes rail</span>
+                </div>
+              </div>
+            </div>
+          ) : !note ? (
+            <div className="page-scroll">
+              <div className="welcome">
+                <p className="eyebrow">{notes.length} note{notes.length === 1 ? '' : 's'} in this vault</p>
+                <h1>Pick something to read.</h1>
+                <p>Choose a note from the rail on the left, or start a fresh one. The rendered page is the default view; click it (or press <kbd>Ctrl</kbd>+<kbd>E</kbd>) to edit the Markdown behind it.</p>
+              </div>
+            </div>
+          ) : shown === 'read' ? (
+            <div className="page-scroll">
+              <div className={`page${canEdit ? ' editable' : ''}`} key={current ?? ''}>
+                <Suspense fallback={null}>
+                  <Preview source={draft} noteDir={noteDir} vaultRoot={vault} onOpenNote={choose} onEdit={() => setMode('edit')} />
+                </Suspense>
+                {canEdit && <span className="edit-hint"><EditIcon size={12} /> Click to edit</span>}
+              </div>
+            </div>
+          ) : (
+            <div className="editor-wrap">
+              <div className="editor-bar">
+                <span className="file"><EditIcon size={12} /><span>{current}</span></span>
+                <span className="spacer" />
+                <span>Markdown source · <kbd>Ctrl</kbd>+<kbd>E</kbd> to preview</span>
+              </div>
+              {/* Keyed by note: a new note gets a fresh view, so undo cannot
+                  restore the previous note's text into this one. */}
               <Suspense fallback={null}>
-                <Preview source={draft} noteDir={noteDir} vaultRoot={vault} onOpenNote={choose} />
+                <Editor
+                  key={current ?? ''} value={note.text} loadKey={loadKey}
+                  onChange={setDraft}
+                  onSave={() => latest.current.save().catch((err) => console.error('save', err))}
+                />
               </Suspense>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </>
