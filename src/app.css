@@ -214,6 +214,9 @@ kbd {
   transition: color var(--fast) var(--ease);
 }
 .chevron:hover { color: var(--ink-2); }
+/* A filter forces folders open, so folding is unavailable until it clears. */
+.chevron:disabled { cursor: default; opacity: .45; }
+.chevron:disabled:hover { color: var(--ink-4); }
 .chevron svg { transition: transform var(--fast) var(--ease); }
 .folder-item.open .chevron svg { transform: rotate(90deg); }
 /* Row actions stay hidden until the row is hovered or focused: quiet by default,

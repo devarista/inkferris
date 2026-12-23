@@ -51,6 +51,10 @@ function drag(target: Element, type: 'dragstart' | 'dragover' | 'drop' | 'dragen
   act(() => target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })))
 }
 
+function rerender(ui: ReactElement) {
+  act(() => root!.render(ui))
+}
+
 describe('NoteList', () => {
   it('renders files as notes and folders as folder rows', () => {
     mount(
@@ -253,6 +257,124 @@ describe('NoteList', () => {
     drag(host!.querySelector<HTMLElement>('.folder-item[title="sub/deep"]')!, 'dragstart')
     drag(host!.querySelector<HTMLElement>('.note-list')!, 'drop')
     expect(calls).toEqual([['sub/deep', '']])
+  })
+
+  it('renders deeply nested folders and notes at every level', () => {
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'a', name: 'a', kind: 'dir' },
+          { path: 'a/b', name: 'b', kind: 'dir' },
+          { path: 'a/b/c', name: 'c', kind: 'dir' },
+          { path: 'a/b/c/deep.md', name: 'deep.md', kind: 'file' },
+        ]}
+      />,
+    )
+    // Each folder nests inside the previous one's children list.
+    const c = host!.querySelector('.folder-item[title="a/b/c"]')!
+    expect(c.closest('ul.folder-children')!.closest('li')!.querySelector('.folder-item')!.getAttribute('title')).toBe('a/b')
+    expect(c.closest('li')!.querySelector('.note-item .title')!.textContent).toBe('deep')
+    // The deepest folder holds the note, not the root list.
+    expect(host!.querySelector('.tree > li > .folder-item')!.getAttribute('title')).toBe('a')
+  })
+
+  it('does not accept a drop of a folder into its own descendant', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'a', name: 'a', kind: 'dir' },
+          { path: 'a/b', name: 'b', kind: 'dir' },
+        ]}
+        onMove={(p, to) => calls.push([p, to])}
+      />,
+    )
+    drag(host!.querySelector<HTMLElement>('.folder-item[title="a"]')!, 'dragstart')
+    drag(host!.querySelector<HTMLElement>('.folder-item[title="a/b"]')!, 'drop')
+    expect(calls).toEqual([])
+  })
+
+  it('does not treat a drop on a folder’s children area as a root drop', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'sub', name: 'sub', kind: 'dir' },
+          { path: 'sub/inner', name: 'inner', kind: 'dir' },
+          { path: 'x', name: 'x', kind: 'dir' },
+        ]}
+        onMove={(p, to) => calls.push([p, to])}
+      />,
+    )
+    drag(host!.querySelector<HTMLElement>('.folder-item[title="x"]')!, 'dragstart')
+    // The event target is the nested children list, not the nav itself.
+    drag(host!.querySelector('.folder-item[title="sub"]')!.closest('li')!.querySelector('ul.folder-children')!, 'drop')
+    expect(calls).toEqual([])
+  })
+
+  it('disables the chevron while a filter forces folders open', () => {
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'sub', name: 'sub', kind: 'dir' },
+          { path: 'sub/a.md', name: 'a.md', kind: 'file' },
+        ]}
+      />,
+    )
+    const chevron = () => host!.querySelector<HTMLButtonElement>('.folder-item[title="sub"] .chevron')!
+    expect(chevron().disabled).toBe(false)
+    type(host!.querySelector<HTMLInputElement>('input[aria-label="Filter notes"]')!, 'a.md')
+    expect(chevron().disabled).toBe(true)
+    expect(chevron().title).toBe('Clear the filter to fold folders')
+  })
+
+  it('resets the folded folders when the vault changes', () => {
+    const notes = [
+      { path: 'sub', name: 'sub', kind: 'dir' as const },
+      { path: 'sub/a.md', name: 'a.md', kind: 'file' as const },
+    ]
+    mount(<NoteList {...base} notes={notes} />)
+    act(() => host!.querySelector<HTMLButtonElement>('.folder-item[title="sub"] .chevron')!.click())
+    expect(host!.querySelector('.note-item')).toBeNull()
+    // The same folder path in another vault is a different folder: open again.
+    rerender(<NoteList {...base} vault="D:/other" notes={notes} />)
+    expect(host!.querySelector('.note-item .title')!.textContent).toBe('a')
+  })
+
+  it('keeps a folder folded after it is renamed', () => {
+    const notes = [
+      { path: 'sub', name: 'sub', kind: 'dir' as const },
+      { path: 'sub/a.md', name: 'a.md', kind: 'file' as const },
+    ]
+    mount(<NoteList {...base} notes={notes} />)
+    act(() => host!.querySelector<HTMLButtonElement>('.folder-item[title="sub"] .chevron')!.click())
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Rename sub"]')!.click())
+    const input = host!.querySelector<HTMLInputElement>('.folder-item input')!
+    type(input, 'renamed')
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    // The parent applies the rename: the tree lists the new path, folded.
+    rerender(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'renamed', name: 'renamed', kind: 'dir' },
+          { path: 'renamed/a.md', name: 'a.md', kind: 'file' },
+        ]}
+        onRename={() => {}}
+      />,
+    )
+    expect(host!.querySelector('.folder-item[title="renamed"]')).toBeTruthy()
+    expect(host!.querySelector('.note-item')).toBeNull()
+  })
+
+  it('focuses the confirm button when the in-row delete confirmation starts', () => {
+    mount(<NoteList {...base} notes={[{ path: 'a.md', name: 'a.md', kind: 'file' }]} />)
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Delete a.md"]')!.click())
+    expect(document.activeElement).toBe(host!.querySelector('button.confirm-yes'))
   })
 
   it('does not accept a drop on the entry being dragged', () => {

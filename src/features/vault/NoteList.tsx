@@ -1,6 +1,6 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { NoteEntry } from '../../lib/api'
-import { buildTree, type TreeNode } from './tree'
+import { buildTree, isInside, type TreeNode } from './tree'
 import { ChevronIcon, EditIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon, TrashIcon } from '../../components/icons'
 
 type Props = {
@@ -39,10 +39,25 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   const [over, setOver] = useState<string | null>(null)
   // The row whose delete is waiting for its in-row confirmation.
   const [confirming, setConfirming] = useState<string | null>(null)
-  // Folders start open; this remembers the ones the user folded away.
-  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
+  // Folders start open; this remembers the ones the user folded away. Keyed
+  // to one vault: another vault's folders are different entries, so the set
+  // is reset when the vault changes (setting state during render is React's
+  // documented way to reset state on a prop change).
+  const [foldedIn, setFoldedIn] = useState<{ vault: string | null; folded: ReadonlySet<string> }>({ vault, folded: new Set() })
+  if (foldedIn.vault !== vault) setFoldedIn({ vault, folded: new Set() })
+  const folded = foldedIn.folded
+  const setFolded = (update: (prev: ReadonlySet<string>) => ReadonlySet<string>) =>
+    setFoldedIn((prev) => ({ ...prev, folded: update(prev.folded) }))
   const input = useRef<HTMLInputElement>(null)
   const renameInput = useRef<HTMLInputElement>(null)
+  const confirmYes = useRef<HTMLButtonElement>(null)
+
+  // A new in-row confirmation takes the focus (the trash button it replaces
+  // unmounts, so focus would otherwise fall to the body and the confirm
+  // buttons would only be reachable by mouse).
+  useEffect(() => {
+    if (confirming !== null) confirmYes.current?.focus()
+  }, [confirming])
 
   const files = useMemo(() => notes.filter((n) => n.kind === 'file'), [notes])
   const tree = useMemo(() => buildTree(notes), [notes])
@@ -55,6 +70,22 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   const visible = (n: TreeNode): boolean =>
     !q || (n.kind === 'file' ? n.path.toLowerCase().includes(q) : n.children.some(visible))
   const isOpen = (path: string) => q !== '' || !folded.has(path)
+
+  // A rename or move keeps the folder's identity: carry its fold state (and
+  // the state of everything folded under it) to the new path, so the folder
+  // does not pop open. The event handlers know both ends exactly, so they map
+  // it directly rather than guessing from the new listing.
+  function remapFolded(from: string, to: string) {
+    setFolded((prev) => {
+      const next = new Set<string>()
+      for (const f of prev) {
+        if (f === from) next.add(to)
+        else if (isInside(f, from)) next.add(to + f.slice(from.length))
+        else next.add(f)
+      }
+      return next
+    })
+  }
 
   function toggle(path: string) {
     setFolded((prev) => {
@@ -84,7 +115,9 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     const name = renaming.name.trim()
     const oldTitle = (renaming.path.split('/').pop() ?? '').replace(/\.md$/i, '')
     setRenaming(null)
-    if (!name || name === oldTitle) return
+    if (!name || name.toLowerCase() === oldTitle.toLowerCase()) return
+    const parent = renaming.path.split('/').slice(0, -1).join('/')
+    remapFolded(renaming.path, parent ? `${parent}/${name}` : name)
     onRename(renaming.path, name)
   }
 
@@ -99,7 +132,9 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     if (dragging === null || dragging === target) return false
     const dest = target === ROOT_ZONE ? '' : target
     if (dest === parentOf(dragging)) return false
-    return !(target !== ROOT_ZONE && dragging.startsWith(`${target}/`))
+    // A folder cannot land in itself or under itself (the Rust side refuses
+    // that too: this only keeps the outline from promising a drop that fails).
+    return !(target !== ROOT_ZONE && (isInside(dragging, target) || isInside(target, dragging)))
   }
 
   function dragStart(e: React.DragEvent, path: string) {
@@ -114,8 +149,11 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   }
 
   // Drops land on the innermost zone: a folder row stops the event, so the
-  // root zone underneath it does not also take the drop.
+  // root zone underneath it does not also take the drop. A drag from outside
+  // the app (OS files, dragging === null) is not ours: it must bubble on to
+  // the document-level drop handling untouched.
   function dragOver(e: React.DragEvent, target: string) {
+    if (dragging === null) return
     e.stopPropagation()
     if (!canDrop(target)) return
     e.preventDefault()
@@ -124,13 +162,17 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   }
 
   function drop(e: React.DragEvent, target: string) {
+    if (dragging === null) return
     e.stopPropagation()
     e.preventDefault()
     const path = dragging
     setDragging(null)
     setOver(null)
-    if (path === null || !canDrop(target)) return
-    onMove(path, target === ROOT_ZONE ? '' : target)
+    if (!canDrop(target)) return
+    const dest = target === ROOT_ZONE ? '' : target
+    const name = path.split('/').pop() ?? path
+    remapFolded(path, dest ? `${dest}/${name}` : name)
+    onMove(path, dest)
   }
 
   // Delete asks in the row itself: a modal for every trash would be heavy,
@@ -139,6 +181,7 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     confirming === entry.path ? (
       <>
         <button
+          ref={confirmYes}
           className="row-action confirm-yes" onClick={() => { setConfirming(null); onDelete(entry.path) }}
           title={`Move ${entry.path} to trash`} aria-label={`Confirm delete ${entry.path}`}
         >
@@ -204,8 +247,11 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
         >
           <button
             className="chevron" onClick={() => toggle(node.path)}
+            // While a filter forces folders open, folding would be undone by
+            // the next keystroke: the chevron says so instead of pretending.
+            disabled={q !== ''}
             aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${node.path}`}
-            title={open ? 'Collapse' : 'Expand'}
+            title={q !== '' ? 'Clear the filter to fold folders' : open ? 'Collapse' : 'Expand'}
           >
             <ChevronIcon size={12} />
           </button>
@@ -263,11 +309,11 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
         draggable
         onDragStart={(e) => dragStart(e, n.path)}
         onDragEnd={dragEnd}
-        // A note is not a folder: it takes the drag only to stop the root zone
-        // underneath from claiming it (a drop onto a note must not silently
-        // mean "move to the vault root").
-        onDragOver={(e) => e.stopPropagation()}
-        onDrop={(e) => { e.stopPropagation(); dragEnd() }}
+        // A note is not a folder: it takes an in-tree drag only to stop the
+        // root zone underneath from claiming it (a drop onto a note must not
+        // silently mean "move to the vault root"). An OS-file drag bubbles on.
+        onDragOver={(e) => { if (dragging !== null) e.stopPropagation() }}
+        onDrop={(e) => { if (dragging !== null) { e.stopPropagation(); dragEnd() } }}
       >
         <button
           className={`note-item${active ? ' active' : ''}`}
@@ -352,9 +398,13 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
       <nav
         className={`note-list${over === ROOT_ZONE ? ' drop-target' : ''}`}
         aria-label="Notes"
-        onDragOver={(e) => dragOver(e, ROOT_ZONE)}
-        onDragLeave={() => setOver((o) => (o === ROOT_ZONE ? null : o))}
-        onDrop={(e) => drop(e, ROOT_ZONE)}
+        // The root zone is the list's own empty area only: a drag over a
+        // nested row's area bubbles here, and the event target would then be
+        // the row's child, not the nav. Without the check, a drop in a
+        // folder's padding would move the entry to the vault root.
+        onDragOver={(e) => { if (e.target === e.currentTarget) dragOver(e, ROOT_ZONE) }}
+        onDragLeave={(e) => { if (e.target === e.currentTarget) setOver((o) => (o === ROOT_ZONE ? null : o)) }}
+        onDrop={(e) => { if (e.target === e.currentTarget) drop(e, ROOT_ZONE) }}
       >
         {!vault && (
           <div className="rail-empty">
