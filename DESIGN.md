@@ -53,8 +53,9 @@ One accent, ferric (oxide-rust): it marks state, never decoration. No third hue.
   returns to the opener.
 - OS drop overlay: while files are dragged over the window, a fixed ferric-tinted
   field with a 2px dashed ferric edge and a paper card naming what a drop will
-  do ("Drop a folder to open it as the vault, or a note to open it"). It is pure
-  feedback for a native drag, so it never intercepts the drop itself.
+  do ("Drop a note to open it, a folder to open it as the vault, or a file to
+  add it as a new note"). It is pure feedback for the HTML5 drag, so it never
+  intercepts the drop itself (pointer events: none).
 - Icons: authored inline SVG, one stroke system (24px box, 1.6 stroke).
 
 ## Motion

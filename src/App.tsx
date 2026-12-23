@@ -2,11 +2,11 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { openVault, setVault as setVaultRoot, listNotes, readNote, writeNote, createNote, createFolder, renameEntry,
          moveEntry, deleteEntry, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
-import { baseName, isNotePath, normalizePath, parentPath, relativeTo } from './lib/osPath'
+import { droppedItems, freeNoteName, manyDroppedMessage, type DroppedItem } from './lib/osPath'
 import NoteList from './features/vault/NoteList'
-import { movedPath, renamedPath } from './features/vault/tree'
+import { isInside, movedPath, renamedPath } from './features/vault/tree'
 import ConfirmDialog from './components/ConfirmDialog'
-import { confirmUnsaved, confirmConflict, confirmTrash } from './lib/confirm'
+import { confirmAdd, confirmUnsaved, confirmConflict } from './lib/confirm'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { AlertIcon, CloseIcon, EditIcon, PanelIcon, ReadIcon, SaveIcon } from './components/icons'
 
@@ -133,30 +133,44 @@ export default function App() {
     return save()
   }
 
-  async function openFolder() {
-    if (!(await canLeave())) return
+  // Show a vault root the backend just set. The old vault's note and tree are
+  // dropped first, so a failing listNotes cannot leave an editor or a rail
+  // bound to another vault.
+  async function enterVault(root: string) {
+    setVault(root)
+    setCurrent(null); setNote(null); setDraft('')
+    setNotes([])
+    setError('')
+    setNotes(await listNotes())
+  }
+
+  // Ask for a vault folder and open it. Reports failures through the error
+  // bar; the unsaved-edit guard is the caller's (some callers already ran it).
+  async function pickVault() {
     try {
       const root = await openVault()
-      if (!root) return
-      // The Rust root is set already: drop the old vault's note first, so a
-      // failing listNotes cannot leave an editor bound to another vault.
-      setVault(root)
-      setCurrent(null); setNote(null); setDraft('')
-      setError('')
-      setNotes(await listNotes())
+      if (root) await enterVault(root)
     } catch (e) { setError(message(e)) }
   }
 
-  // Read and show a note. No unsaved-edit guard: callers decide first.
-  async function openNote(path: string): Promise<void> {
+  async function openFolder() {
+    if (!(await canLeave())) return
+    await pickVault()
+  }
+
+  // Read and show a note, reporting whether it actually loaded. No
+  // unsaved-edit guard: callers decide first.
+  async function openNote(path: string): Promise<boolean> {
     const token = ++readToken.current
     try {
       const n = await readNote(path)
-      if (token !== readToken.current) return // a newer read won
+      if (token !== readToken.current) return false // a newer read won
       loadNote(n, path)
       setError('')
+      return true
     } catch (e) {
       if (token === readToken.current) setError(message(e))
+      return false
     }
   }
 
@@ -179,23 +193,33 @@ export default function App() {
     try {
       await createFolder(path)
       setNotes(await listNotes())
+      setError('') // a stale failure must not outlive the successful retry
     } catch (e) { setError(message(e)) }
+  }
+
+  // Re-open the open note after the entry holding it was renamed or moved.
+  // The file itself moved successfully, so if it can no longer be read the
+  // editor is cleared: keeping `current` at the old path would let a later
+  // Ctrl+S recreate the old file next to the renamed one.
+  async function reopenAfter(planned: string) {
+    if (!(await openNote(planned))) {
+      setCurrent(null); setNote(null); setDraft('')
+    }
   }
 
   // Rename a note or folder. The open note is affected when it is the renamed
   // entry itself or lives under a renamed folder: guard its unsaved edits
   // first, then re-open it at the path the rename produced.
   async function rename(path: string, newName: string) {
-    const affected = current !== null && (current === path || current.startsWith(`${path}/`))
+    const affected = current !== null && isInside(current, path)
     if (affected && !(await canLeave())) return
     try {
       const renamed = await renameEntry(path, newName)
       setNotes(await listNotes())
       // Always re-open at the renamed path, even if the new name no longer
-      // lists as a note (a file renamed off .md): the file is still there, and
-      // openNote surfaces a real error if it cannot be read. Clearing the
-      // editor here would silently drop the user's note instead.
-      if (affected && current !== null) await openNote(renamedPath(current, path, renamed))
+      // lists as a note (a file renamed off .md): openNote surfaces a real
+      // error if it cannot be read, and reopenAfter then clears the editor.
+      if (affected && current !== null) await reopenAfter(renamedPath(current, path, renamed))
     } catch (e) { setError(message(e)) }
   }
 
@@ -203,24 +227,23 @@ export default function App() {
   // inside the moved entry is guarded for unsaved edits and re-opened at the
   // path the move produced.
   async function move(path: string, newParent: string) {
-    const affected = current !== null && (current === path || current.startsWith(`${path}/`))
+    const affected = current !== null && isInside(current, path)
     if (affected && !(await canLeave())) return
     try {
       const moved = await moveEntry(path, newParent)
       setNotes(await listNotes())
-      if (affected && current !== null) await openNote(movedPath(current, path, moved))
+      if (affected && current !== null) await reopenAfter(movedPath(current, path, moved))
     } catch (e) { setError(message(e)) }
   }
 
   // Delete a note or folder to the OS trash. An open note inside the deleted
   // entry gets the unsaved-edits dialog first (the trash is recoverable, but an
   // unsaved draft is not); afterwards the editor is cleared, since its file is
-  // gone from the vault.
+  // gone from the vault. The row already asked for confirmation in place, so
+  // there is no second dialog.
   async function remove(path: string) {
-    const affected = current !== null && (current === path || current.startsWith(`${path}/`))
+    const affected = current !== null && isInside(current, path)
     if (affected && !(await canLeave())) return
-    const choice = await confirmTrash(`Move "${path}" to the trash?`)
-    if (choice === 'cancel') return
     try {
       await deleteEntry(path)
       setNotes(await listNotes())
@@ -228,52 +251,55 @@ export default function App() {
     } catch (e) { setError(message(e)) }
   }
 
-  // Open a path dropped from the OS (absolute, native separators). A folder
-  // becomes the vault; a .md file opens as a note, with its folder becoming
-  // the vault first if the note lives elsewhere. The file is opened in place,
-  // never copied. No unsaved-edit guard: the caller (drop) decides first.
-  async function openPathFromOs(absPath: string) {
-    const first = normalizePath(absPath)
+  // Take in a dropped note as a new note in the open vault, after an explicit
+  // confirm: the webview drop carries no absolute path, so the original file
+  // cannot be opened in place (opening it by name could open a different file
+  // that happens to share the name). The text is read before anything is
+  // created, and the name is made unique against the vault. A dropped folder
+  // falls back to the Open Vault dialog (a folder's path is not exposed
+  // either). No unsaved-edit guard: the caller (drop) decides first.
+  async function importDroppedFile(item: DroppedItem) {
+    if (item.isDirectory || !item.file) {
+      setError(`"${item.name}" is a folder. To open it as the vault, choose it in the vault dialog.`)
+      await pickVault()
+      return
+    }
+    const file = item.file
+    if (!vault) {
+      setError(`Open a vault first: "${file.name}" can then be added to it as a new note.`)
+      return
+    }
+    let text: string
     try {
-      if (!isNotePath(first)) {
-        // Anything that is not a note is treated as a folder, and set_vault
-        // rejects it plainly if it is not a directory. It returns the
-        // canonical path, which is the vault the app shows and compares.
-        const root = await setVaultRoot(first)
-        // The Rust root is set already: clear the old vault's note before
-        // listing, so a failing listNotes cannot leave an editor bound to
-        // another vault.
-        setVault(root)
-        setCurrent(null); setNote(null); setDraft('')
-        setError('')
-        setNotes(await listNotes())
-        return
-      }
-      // Open it right away: a note already inside the open vault (at its root
-      // or under a subfolder) keeps that vault and opens by a vault-relative
-      // path. Only with no vault, or a note outside it, does the note's folder
-      // become the vault.
-      const inside = vault ? relativeTo(parentPath(first), vault) : null
-      if (inside === null) {
-        const root = await setVaultRoot(parentPath(first))
-        setVault(root)
-        setCurrent(null); setNote(null); setDraft('')
-        setNotes(await listNotes())
-        await openNote(baseName(first))
-        return
-      }
-      await openNote([inside, baseName(first)].filter(Boolean).join('/'))
+      text = await file.text()
+    } catch (e) {
+      setError(`"${file.name}" could not be read: ${message(e)}`)
+      return
+    }
+    const choice = await confirmAdd(`"${file.name}" was dropped from outside the app. Add it as a new note in this vault?`)
+    if (choice !== 'add') return
+    try {
+      const entries = await listNotes()
+      const name = freeNoteName(file.name, entries.map((n) => n.path))
+      const path = await createNote(name, '')
+      await writeNote(path, text, { text: '', line_ending: 'LF', has_bom: false, mtime_ms: 0 })
+      setNotes(await listNotes())
+      await openNote(path)
+      setMode('edit')
+      setError('')
     } catch (e) { setError(message(e)) }
   }
 
-  // openPathFromOs reports a failure through the error bar; canLeave() can
-  // reject or throw on its own (a save that fails on conflict-cancel or a
-  // write error), and that must not vanish either.
-  async function drop(paths: string[]) {
-    if (!paths.length) return
+  // Handle one or more items dropped from the OS. Only the first is opened
+  // (one vault, one note at a time); the rest are reported, never silently
+  // lost. canLeave() can reject or throw on its own (a save that fails on
+  // conflict-cancel or a write error), and that must not vanish either.
+  async function drop(items: DroppedItem[]) {
+    if (!items.length) return
     try {
       if (!(await canLeave())) return
-      await openPathFromOs(paths[0])
+      await importDroppedFile(items[0])
+      if (items.length > 1) setError(manyDroppedMessage(items.length))
     } catch (e) { setError(message(e)) }
   }
 
@@ -284,7 +310,6 @@ export default function App() {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined
-    let unlistenDrop: (() => void) | undefined
     let disposed = false
     getCurrentWindow().onCloseRequested(async (event) => {
       if (!(await latest.current.canLeave())) event.preventDefault()
@@ -292,20 +317,37 @@ export default function App() {
       if (disposed) u()
       else unlisten = u
     })
-    getCurrentWindow().onDragDropEvent((event) => {
-      const p = event.payload
-      // The overlay is shown only while a drag is over the window: any other
-      // payload (leave, drop, or one this app does not know) hides it, so it
-      // can never stay stuck on screen.
-      setDropActive(p.type === 'enter' || p.type === 'over')
-      if (p.type === 'drop') {
-        // The OS path is absolute; open it (never copy it).
-        void latest.current.drop(p.paths).catch((err) => console.error('drop', err))
-      }
-    }).then((u) => {
-      if (disposed) u()
-      else unlistenDrop = u
-    })
+    // OS file drops arrive as HTML5 drop events on the document, not through
+    // Tauri's native drag-drop handler (dragDropEnabled is false in
+    // tauri.conf.json: on Windows the native handler replaces WebView2's, and
+    // the rail's row dragging is HTML5 too, so both cannot be on at once).
+    // The overlay is pure feedback and never intercepts the drop (pointer
+    // events: none), so it can stay mounted while dragging.
+    const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files')
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault() // without this the drop event never fires
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+      setDropActive(true)
+    }
+    const leave = (e: DragEvent) => {
+      // relatedTarget is null when the drag left the window altogether; a move
+      // between elements inside it keeps the overlay on.
+      if (!e.relatedTarget) setDropActive(false)
+    }
+    const dropped = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      setDropActive(false)
+      // WebView2 exposes no absolute path on a dropped item (unlike
+      // Electron's file.path), so each item is classified by the entry API.
+      const items = droppedItems(e.dataTransfer)
+      void latest.current.drop(items).catch((err) => console.error('drop', err))
+    }
+    document.addEventListener('dragenter', over)
+    document.addEventListener('dragover', over)
+    document.addEventListener('dragleave', leave)
+    document.addEventListener('drop', dropped)
     // A drag that leaves the window while it loses focus may never send its
     // own leave event.
     const blur = () => setDropActive(false)
@@ -331,7 +373,10 @@ export default function App() {
     return () => {
       disposed = true
       unlisten?.()
-      unlistenDrop?.()
+      document.removeEventListener('dragenter', over)
+      document.removeEventListener('dragover', over)
+      document.removeEventListener('dragleave', leave)
+      document.removeEventListener('drop', dropped)
       window.removeEventListener('keydown', key)
       window.removeEventListener('blur', blur)
     }
@@ -362,7 +407,7 @@ export default function App() {
       <ConfirmDialog />
       {dropActive && (
         <div className="drop-overlay" aria-hidden="true">
-          <div className="drop-card">Drop a folder to open it as the vault, or a note to open it</div>
+          <div className="drop-card">Drop a note to open it, a folder to open it as the vault, or a file to add it as a new note</div>
         </div>
       )}
       <div className={`app${railOpen ? '' : ' rail-hidden'}`}>

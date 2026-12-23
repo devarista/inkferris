@@ -1,46 +1,53 @@
-// Paths dropped from the OS are absolute and use the platform's own separator
-// (backslashes on Windows). The app speaks forward-slash, vault-relative
-// paths, so a dropped path is normalized once here and then split into the
-// folder (which becomes the vault) and the note inside it.
-
 export function normalizePath(p: string): string {
   return p.replace(/\\/g, '/')
 }
 
-// A .md path is a note; anything else dropped is treated as a folder (the
-// backend rejects it plainly if it is not a directory).
-export function isNotePath(p: string): boolean {
-  return /\.md$/i.test(normalizePath(p))
+// One item dropped from the OS. The webview hands files over as browser file
+// objects with no absolute path (unlike Electron's file.path), so the name is
+// all that identifies them; a folder arrives only as a directory entry, with
+// no File at all.
+export type DroppedItem = { name: string; file: File | null; isDirectory: boolean }
+
+// Interpret a drop's dataTransfer through the entry API, the only way to tell
+// a dropped folder from a file. Falls back to plain files where items are not
+// exposed (older webviews, test environments).
+export function droppedItems(dt: DataTransfer | null): DroppedItem[] {
+  if (!dt) return []
+  const out: DroppedItem[] = []
+  for (const item of [...dt.items]) {
+    if (item.kind !== 'file') continue
+    const entry = typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null
+    if (entry?.isDirectory) {
+      out.push({ name: entry.name, file: null, isDirectory: true })
+      continue
+    }
+    const file = item.getAsFile()
+    if (file) out.push({ name: file.name, file, isDirectory: false })
+  }
+  if (!out.length) {
+    for (const file of [...dt.files]) out.push({ name: file.name, file, isDirectory: false })
+  }
+  return out
 }
 
-// The folder holding `p`, normalized and without a trailing separator (except
-// at a filesystem root, which keeps it: 'C:/', '/').
-export function parentPath(p: string): string {
-  const n = normalizePath(p)
-  const i = n.lastIndexOf('/')
-  if (i < 0) return n
-  const parent = n.slice(0, i)
-  if (parent === '') return '/'
-  return /^[A-Za-z]:$/.test(parent) ? `${parent}/` : parent
+// What to tell the user when several items were dropped at once: only the
+// first is opened (one vault, one note), the rest are not silently lost.
+export function manyDroppedMessage(count: number): string {
+  return `Opened the first of ${count} dropped items; the rest were ignored.`
 }
 
-// The last segment of `p`: once its folder is the vault, this is the note's
-// vault-relative path.
-export function baseName(p: string): string {
-  const n = normalizePath(p)
-  return n.slice(n.lastIndexOf('/') + 1)
-}
-
-// The path of `p` relative to `root` ('' when they are the same folder), or
-// null when `p` is not `root` or under it. Case-insensitive (Windows and macOS
-// filesystems are), trailing separators ignored, and a shared prefix that is
-// not a folder boundary ('a' vs 'ab') does not count as inside. The returned
-// path keeps the original case of `p`.
-export function relativeTo(p: string, root: string): string | null {
-  const norm = (s: string) => normalizePath(s).replace(/\/+$/, '')
-  const r = norm(root)
-  const n = norm(p)
-  if (n.toLowerCase() === r.toLowerCase()) return ''
-  if (!n.toLowerCase().startsWith(r.toLowerCase() + '/')) return null
-  return n.slice(r.length + 1)
+// A note name that does not collide with an existing entry: the dropped file's
+// name, with ` (2)`, ` (3)`... before the extension until it is free. The
+// comparison is case-insensitive, like the filesystems the app runs on.
+export function freeNoteName(name: string, taken: string[]): string {
+  const lower = new Set(taken.map((p) => p.toLowerCase()))
+  const free = (n: string) => !lower.has(n.toLowerCase())
+  if (free(name)) return name
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  for (let i = 2; ; i++) {
+    const candidate = `${stem} (${i})${ext}`
+    if (free(candidate)) return candidate
+  }
 }

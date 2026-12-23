@@ -25,12 +25,12 @@ const CONFLICT: ChoiceSpec[] = [
 export const confirmConflict: (msg: string) => Promise<ConflictChoice> =
   (msg) => (ask ? ask(msg, CONFLICT) : Promise.resolve('cancel')) as Promise<ConflictChoice>
 
-export type TrashChoice = 'trash' | 'cancel'
+export type AddChoice = 'add' | 'cancel'
 
-const TRASH: ChoiceSpec[] = [
-  { value: 'trash', label: 'Move to trash' },
+const ADD: ChoiceSpec[] = [
+  { value: 'add', label: 'Add as a new note' },
   { value: 'cancel', label: 'Cancel' },
 ]
 
-export const confirmTrash: (msg: string) => Promise<TrashChoice> =
-  (msg) => (ask ? ask(msg, TRASH) : Promise.resolve('cancel')) as Promise<TrashChoice>
+export const confirmAdd: (msg: string) => Promise<AddChoice> =
+  (msg) => (ask ? ask(msg, ADD) : Promise.resolve('cancel')) as Promise<AddChoice>
