@@ -170,7 +170,12 @@ kbd {
 .btn.new-note { flex: 1; justify-content: flex-start; }
 
 .note-list { flex: 1; overflow-y: auto; padding: 2px 8px 12px; min-height: 0; }
-.note-group { font-size: 11px; color: var(--ink-4); letter-spacing: .02em; padding: 12px 10px 4px; }
+
+/* The vault as a tree: nested lists, one indent step per folder. */
+.tree, .folder-children { list-style: none; margin: 0; padding: 0; }
+.folder-children { padding-left: 14px; }
+.tree-item, .note-row { list-style: none; }
+.folder-empty { padding: 4px 10px 6px 11px; font-size: 12px; color: var(--ink-4); }
 
 .note-item {
   display: block; width: 100%; text-align: left;
@@ -188,35 +193,51 @@ kbd {
 .note-item .title { font-size: 13.5px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
 .note-item .title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-item .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--ferric); flex: none; }
-.note-item .dir { font-size: 11.5px; color: var(--ink-4); margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .folder-item {
   display: flex; align-items: center; gap: 6px;
-  padding: 5px 6px 5px 11px; border-radius: var(--r-md);
+  padding: 5px 6px 5px 4px; border-radius: var(--r-md);
   color: var(--ink-2); font-size: 13px; font-weight: 500;
 }
 .folder-item:hover { background: var(--panel-2); color: var(--ink); }
 .folder-item .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+/* A folder's mark is quieter than its name: the name is what is read. */
 .folder-item .name svg { flex: none; color: var(--ink-4); }
 .folder-item .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The fold chevron turns to point down when its folder is open. */
+.chevron {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: var(--r-sm); background: transparent;
+  color: var(--ink-4); cursor: pointer;
+  transition: color var(--fast) var(--ease);
+}
+.chevron:hover { color: var(--ink-2); }
+.chevron svg { transition: transform var(--fast) var(--ease); }
+.folder-item.open .chevron svg { transform: rotate(90deg); }
 /* Row actions stay hidden until the row is hovered or focused: quiet by default,
-   reachable by keyboard. */
+   reachable by keyboard. A row that is confirming keeps its actions shown, and
+   a focused action is never hidden. */
 .row-action {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; padding: 0;
   border: 0; border-radius: var(--r-sm); background: transparent;
   color: var(--ink-3); cursor: pointer; opacity: 0;
-  transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease);
+  transition: opacity var(--fast) var(--ease), background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 .folder-item:hover .row-action, .folder-item:focus-within .row-action,
+.folder-item.confirming .row-action,
 .note-row:hover .row-action, .note-row:focus-within .row-action { opacity: 1; }
 .row-action:hover { background: var(--ferric-tint); color: var(--ferric); }
 .row-action:focus-visible { opacity: 1; outline: 1px solid var(--ferric); }
+.row-action.confirm-yes { color: var(--danger); }
+.row-action.confirm-yes:hover { background: var(--danger-tint); color: var(--danger); }
 
 /* Drag and drop: the dragged row dims, and the zone under it takes a ferric
-   outline so the drop target is legible before the mouse is released. */
+   outline and tint so the drop target is legible before the mouse is released. */
 .dragging { opacity: .45; }
-.drop-target { outline: 1px dashed var(--ferric); outline-offset: -1px; background: var(--ferric-tint); }
+.drop-target { outline: 1px solid var(--ferric); outline-offset: -1px; background: var(--ferric-tint); }
 /* The whole list is the root-level drop zone: only show it while a drag that
    could land there is over the empty part of it (a folder row paints its own
    outline and stops the event). */

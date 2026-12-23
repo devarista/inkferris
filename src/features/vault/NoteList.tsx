@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import type { NoteEntry } from '../../lib/api'
-import { EditIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon, TrashIcon } from '../../components/icons'
+import { buildTree, type TreeNode } from './tree'
+import { ChevronIcon, EditIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon, TrashIcon } from '../../components/icons'
 
 type Props = {
   notes: NoteEntry[]; current: string | null
@@ -22,18 +23,9 @@ type Composing = { kind: 'note' | 'folder'; folder: string }
 // The row being renamed in place, and the name typed so far.
 type Renaming = { path: string; name: string }
 
-// A vault-relative path split for display: last segment is the title, the
-// rest is the folder shown beneath it.
-function split(path: string): { title: string; dir: string } {
-  const parts = path.split('/')
-  const title = parts.pop() ?? path
-  return { title: title.replace(/\.md$/i, ''), dir: parts.join('/') }
-}
-
-// First differing segment groups the list (notes/ before root files).
-function groupOf(path: string): string {
-  const i = path.indexOf('/')
-  return i === -1 ? '' : path.slice(0, i)
+// A row shows only the last segment; the tree around it carries the folders.
+function titleOf(path: string): string {
+  return (path.split('/').pop() ?? path).replace(/\.md$/i, '')
 }
 
 export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onCreate, onCreateFolder, onRename, onMove, onDelete, onOpenVault }: Props) {
@@ -47,25 +39,31 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   const [over, setOver] = useState<string | null>(null)
   // The row whose delete is waiting for its in-row confirmation.
   const [confirming, setConfirming] = useState<string | null>(null)
+  // Folders start open; this remembers the ones the user folded away.
+  const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   const input = useRef<HTMLInputElement>(null)
   const renameInput = useRef<HTMLInputElement>(null)
 
-  // Folders get their own rows; the grouped list below holds notes only.
   const files = useMemo(() => notes.filter((n) => n.kind === 'file'), [notes])
-  const folders = useMemo(() => notes.filter((n) => n.kind === 'dir'), [notes])
+  const tree = useMemo(() => buildTree(notes), [notes])
 
-  const groups = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    const kept = q ? files.filter((n) => n.path.toLowerCase().includes(q)) : files
-    const map = new Map<string, NoteEntry[]>()
-    for (const n of kept) {
-      const g = groupOf(n.path)
-      const list = map.get(g)
-      if (list) list.push(n)
-      else map.set(g, [n])
-    }
-    return [...map.entries()]
-  }, [files, query])
+  // A filter narrows the tree to matching notes (and the folders holding
+  // them) and forces every folder open, so a match can never hide inside a
+  // folded branch.
+  const q = query.trim().toLowerCase()
+  const kept = useMemo(() => (q ? files.filter((n) => n.path.toLowerCase().includes(q)) : files), [files, q])
+  const visible = (n: TreeNode): boolean =>
+    !q || (n.kind === 'file' ? n.path.toLowerCase().includes(q) : n.children.some(visible))
+  const isOpen = (path: string) => q !== '' || !folded.has(path)
+
+  function toggle(path: string) {
+    setFolded((prev) => {
+      const next = new Set(prev)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }
 
   function startCompose(kind: Composing['kind'], folder = '') {
     setComposing({ kind, folder })
@@ -186,6 +184,109 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     else onCreate(name, composing.folder)
   }
 
+  // One tree row per entry. A folder row folds its branch with the chevron;
+  // its children (folders and notes) render nested beneath it.
+  function folderRow(node: TreeNode): React.ReactNode {
+    const open = isOpen(node.path)
+    const renamingThis = renaming?.path === node.path
+    const children = node.children.filter(visible)
+    return (
+      <li key={node.path} className="tree-item">
+        <div
+          className={`folder-item${open ? ' open' : ''}${over === node.path ? ' drop-target' : ''}${dragging === node.path ? ' dragging' : ''}${confirming === node.path ? ' confirming' : ''}`}
+          title={node.path}
+          draggable={!renamingThis}
+          onDragStart={(e) => dragStart(e, node.path)}
+          onDragEnd={dragEnd}
+          onDragOver={(e) => dragOver(e, node.path)}
+          onDragLeave={() => setOver((o) => (o === node.path ? null : o))}
+          onDrop={(e) => drop(e, node.path)}
+        >
+          <button
+            className="chevron" onClick={() => toggle(node.path)}
+            aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${node.path}`}
+            title={open ? 'Collapse' : 'Expand'}
+          >
+            <ChevronIcon size={12} />
+          </button>
+          <span className="name">
+            <FolderIcon size={13} />
+            {renamingThis ? renameField : <span>{node.name}</span>}
+          </span>
+          {!renamingThis && (
+            <>
+              <button
+                className="row-action" onClick={() => startRename(node)}
+                title={`Rename ${node.path}`} aria-label={`Rename ${node.path}`}
+              >
+                <EditIcon size={13} />
+              </button>
+              <button
+                className="row-action" onClick={() => startCompose('note', node.path)}
+                title={`New note in ${node.path}`} aria-label={`New note in ${node.path}`}
+              >
+                <PlusIcon size={13} />
+              </button>
+              {deleteActions(node)}
+            </>
+          )}
+        </div>
+        {open && (
+          <ul className="folder-children">
+            {children.length
+              ? children.map((c) => (c.kind === 'dir' ? folderRow(c) : noteRow(c)))
+              : <li className="folder-empty">No notes here yet</li>}
+          </ul>
+        )}
+      </li>
+    )
+  }
+
+  function noteRow(n: TreeNode): React.ReactNode {
+    const title = titleOf(n.path)
+    const active = n.path === current
+    // While renaming, the row is a plain div: an input inside a button is
+    // invalid, and the button would swallow its events.
+    if (renaming?.path === n.path) {
+      return (
+        <li key={n.path} className="note-row" title={n.path}>
+          <div className={`note-item${active ? ' active' : ''}`}>
+            <span className="title">{renameField}</span>
+          </div>
+        </li>
+      )
+    }
+    return (
+      <li
+        key={n.path}
+        className={`note-row${dragging === n.path ? ' dragging' : ''}`}
+        draggable
+        onDragStart={(e) => dragStart(e, n.path)}
+        onDragEnd={dragEnd}
+        // A note is not a folder: it takes the drag only to stop the root zone
+        // underneath from claiming it (a drop onto a note must not silently
+        // mean "move to the vault root").
+        onDragOver={(e) => e.stopPropagation()}
+        onDrop={(e) => { e.stopPropagation(); dragEnd() }}
+      >
+        <button
+          className={`note-item${active ? ' active' : ''}`}
+          onClick={() => onOpen(n.path)}
+          onDoubleClick={() => startRename(n)}
+          onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startRename(n) } }}
+          aria-current={active ? 'true' : undefined}
+          title={n.path}
+        >
+          <span className="title">
+            <span>{title}</span>
+            {dirtyPath === n.path && <span className="dirty" aria-label="unsaved changes" />}
+          </span>
+        </button>
+        <span className="row-actions">{deleteActions(n)}</span>
+      </li>
+    )
+  }
+
   const vaultName = vault ? vault.replace(/\\/g, '/').split('/').filter(Boolean).pop() : null
   const placeholder = composing?.kind === 'folder' ? 'folder name' : 'note name'
 
@@ -267,96 +368,16 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
             <p className="hint">Create one with “New note”, or drop .md files into the folder.</p>
           </div>
         )}
-        {vault && notes.length > 0 && groups.length === 0 && query && (
+        {vault && notes.length > 0 && kept.length === 0 && q !== '' && (
           <div className="rail-empty">
             <p>Nothing matches “{query}”.</p>
           </div>
         )}
-        {folders.map((f) => (
-          <div
-            key={f.path}
-            className={`folder-item${over === f.path ? ' drop-target' : ''}${dragging === f.path ? ' dragging' : ''}`}
-            title={f.path}
-            draggable={renaming?.path !== f.path}
-            onDragStart={(e) => dragStart(e, f.path)}
-            onDragEnd={dragEnd}
-            onDragOver={(e) => dragOver(e, f.path)}
-            onDragLeave={() => setOver((o) => (o === f.path ? null : o))}
-            onDrop={(e) => drop(e, f.path)}
-          >
-            <span className="name">
-              <FolderIcon size={13} />
-              {renaming?.path === f.path ? renameField : <span>{f.path}</span>}
-            </span>
-            {renaming?.path !== f.path && (
-              <>
-                <button
-                  className="row-action" onClick={() => startRename(f)}
-                  title={`Rename ${f.path}`} aria-label={`Rename ${f.path}`}
-                >
-                  <EditIcon size={13} />
-                </button>
-                <button
-                  className="row-action" onClick={() => startCompose('note', f.path)}
-                  title={`New note in ${f.path}`} aria-label={`New note in ${f.path}`}
-                >
-                  <PlusIcon size={13} />
-                </button>
-                {deleteActions(f)}
-              </>
-            )}
-          </div>
-        ))}
-        {groups.map(([group, list]) => (
-          <div key={group || '·root'}>
-            {group && <div className="note-group">{group}/</div>}
-            {list.map((n) => {
-              const { title, dir } = split(n.path)
-              const active = n.path === current
-              const editing = renaming?.path === n.path
-              // While renaming, the row is a plain div: an input inside a
-              // button is invalid, and the button would swallow its events.
-              if (editing) {
-                return (
-                  <div key={n.path} className={`note-item${active ? ' active' : ''}`} title={n.path}>
-                    <span className="title">{renameField}</span>
-                    {dir && <span className="dir">{dir}</span>}
-                  </div>
-                )
-              }
-              return (
-                <div
-                  key={n.path}
-                  className={`note-row${dragging === n.path ? ' dragging' : ''}`}
-                  draggable
-                  onDragStart={(e) => dragStart(e, n.path)}
-                  onDragEnd={dragEnd}
-                  // A note is not a folder: it takes the drag only to stop the
-                  // root zone underneath from claiming it (a drop onto a note
-                  // must not silently mean "move to the vault root").
-                  onDragOver={(e) => e.stopPropagation()}
-                  onDrop={(e) => { e.stopPropagation(); dragEnd() }}
-                >
-                  <button
-                    className={`note-item${active ? ' active' : ''}`}
-                    onClick={() => onOpen(n.path)}
-                    onDoubleClick={() => startRename(n)}
-                    onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startRename(n) } }}
-                    aria-current={active ? 'true' : undefined}
-                    title={n.path}
-                  >
-                    <span className="title">
-                      <span>{title}</span>
-                      {dirtyPath === n.path && <span className="dirty" aria-label="unsaved changes" />}
-                    </span>
-                    {dir && <span className="dir">{dir}</span>}
-                  </button>
-                  <span className="row-actions">{deleteActions(n)}</span>
-                </div>
-              )
-            })}
-          </div>
-        ))}
+        {vault && notes.length > 0 && (
+          <ul className="tree">
+            {tree.children.filter(visible).map((c) => (c.kind === 'dir' ? folderRow(c) : noteRow(c)))}
+          </ul>
+        )}
       </nav>
 
       <div className="rail-foot">

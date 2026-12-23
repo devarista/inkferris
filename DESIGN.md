@@ -35,20 +35,33 @@ One accent, ferric (oxide-rust): it marks state, never decoration. No third hue.
 
 ## Components
 
-- Rail: brand, vault name, filter field, New note, grouped note list. The active
-  note gets a ferric 2px edge and a tint, not a filled block.
+- Rail: brand, vault name, filter field, New note / New folder, and the vault
+  tree. The active note gets a ferric 2px edge and a tint, not a filled block.
+- Folder tree: nested rows, one indent step (14px) per folder. A folder row is
+  a fold chevron (rotates 90° when open), a `--ink-4` folder mark and an
+  `--ink-2` name. Row actions (rename, new note here, delete) stay hidden until
+  the row is hovered or focused, so they are keyboard-reachable, never
+  hover-only. An empty folder says "No notes here yet". Filtering forces the
+  matching folders open.
+- Drop target: 1px ferric outline with a `--ferric-tint` fill, on the folder
+  row (or the whole list for the vault root) under a drag; the dragged row
+  dims. Delete confirms in the row itself: the trash turns danger-colored.
 - Note page: rendered Markdown on the paper ground; clicking prose enters edit.
 - Editor: CodeMirror 6 themed to the same palette (hairline gutters, ferric
   caret and selection), with Markdown syntax marks in ink and ferric.
 - Dialog: `alertdialog`, focus moves in, Tab is trapped, Escape cancels, focus
   returns to the opener.
+- OS drop overlay: while files are dragged over the window, a fixed ferric-tinted
+  field with a 2px dashed ferric edge and a paper card naming what a drop will
+  do ("Drop a folder to open it as the vault, or a note to open it"). It is pure
+  feedback for a native drag, so it never intercepts the drop itself.
 - Icons: authored inline SVG, one stroke system (24px box, 1.6 stroke).
 
 ## Motion
 
 Quiet and purposeful: a 220ms page entrance on note open, 120–200ms hover and
-state transitions, dialog fade-and-rise. All of it collapses under
-`prefers-reduced-motion: reduce`.
+state transitions, the chevron turning on its fold, dialog fade-and-rise. All
+of it collapses under `prefers-reduced-motion: reduce`.
 
 ## Rules
 

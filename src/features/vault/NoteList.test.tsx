@@ -104,6 +104,69 @@ describe('NoteList', () => {
     expect(host!.querySelector('.rail-empty')).toBeNull()
   })
 
+  it('nests notes under their folder and shows an empty folder as such', () => {
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'sub', name: 'sub', kind: 'dir' },
+          { path: 'sub/a.md', name: 'a.md', kind: 'file' },
+          { path: 'empty', name: 'empty', kind: 'dir' },
+        ]}
+      />,
+    )
+    const folders = [...host!.querySelectorAll('.folder-item')]
+    expect(folders.map((f) => f.getAttribute('title'))).toEqual(['empty', 'sub'])
+    // The note is a child of `sub`, not a sibling of the folders.
+    const sub = host!.querySelector('.folder-item[title="sub"]')!.closest('li')!
+    expect(sub.querySelector('.note-item .title')!.textContent).toBe('a')
+    expect(host!.querySelector('.folder-item[title="empty"]')!.closest('li')!.querySelector('.folder-empty')!.textContent)
+      .toBe('No notes here yet')
+  })
+
+  it('folds a folder with its chevron and opens it again', () => {
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'sub', name: 'sub', kind: 'dir' },
+          { path: 'sub/a.md', name: 'a.md', kind: 'file' },
+        ]}
+      />,
+    )
+    const chevron = host!.querySelector<HTMLButtonElement>('.folder-item[title="sub"] .chevron')!
+    expect(chevron.getAttribute('aria-expanded')).toBe('true')
+    act(() => chevron.click())
+    expect(chevron.getAttribute('aria-expanded')).toBe('false')
+    expect(host!.querySelector('.note-item')).toBeNull()
+    act(() => chevron.click())
+    expect(host!.querySelector('.note-item .title')!.textContent).toBe('a')
+  })
+
+  it('forces folders open while filtering, and filters notes by path', () => {
+    mount(
+      <NoteList
+        {...base}
+        notes={[
+          { path: 'sub', name: 'sub', kind: 'dir' },
+          { path: 'sub/a.md', name: 'a.md', kind: 'file' },
+          { path: 'sub/b.md', name: 'b.md', kind: 'file' },
+          { path: 'other', name: 'other', kind: 'dir' },
+          { path: 'other/c.md', name: 'c.md', kind: 'file' },
+        ]}
+      />,
+    )
+    // Fold `sub` first: the filter must still reach inside it.
+    act(() => host!.querySelector<HTMLButtonElement>('.folder-item[title="sub"] .chevron')!.click())
+    const filter = host!.querySelector<HTMLInputElement>('input[aria-label="Filter notes"]')!
+    type(filter, 'a.md')
+    expect([...host!.querySelectorAll('.note-item .title')].map((n) => n.textContent)).toEqual(['a'])
+    expect(host!.querySelector('.folder-item[title="other"]')).toBeNull()
+    type(filter, 'zzz')
+    expect(host!.querySelector('.rail-empty')!.textContent).toContain('Nothing matches')
+    expect(host!.querySelector('.folder-item')).toBeNull()
+  })
+
   it('renames a note from its row: double-click pre-fills the name without .md, Enter commits', () => {
     const calls: [string, string][] = []
     mount(
@@ -186,7 +249,8 @@ describe('NoteList', () => {
         onMove={(p, to) => calls.push([p, to])}
       />,
     )
-    drag(host!.querySelector<HTMLElement>('.folder-item')!, 'dragstart')
+    // The nested row: `sub` is already at the root, so a drop there is a no-op.
+    drag(host!.querySelector<HTMLElement>('.folder-item[title="sub/deep"]')!, 'dragstart')
     drag(host!.querySelector<HTMLElement>('.note-list')!, 'drop')
     expect(calls).toEqual([['sub/deep', '']])
   })
