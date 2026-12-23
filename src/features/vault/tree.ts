@@ -28,13 +28,20 @@ export function buildTree(entries: NoteEntry[]): TreeNode {
   return root
 }
 
+// Whether vault-relative `path` is `parent` itself or lives under it. A shared
+// prefix that is not a folder boundary ('a' vs 'ab') does not count as inside.
+// The one folder-boundary rule every caller uses (renames, moves, the open
+// note affected by an entry change, the rail's drop targets).
+export function isInside(path: string, parent: string): boolean {
+  return path === parent || path.startsWith(`${parent}/`)
+}
+
 // Where `open` (a vault-relative note path) lives after the entry at `from`
 // was renamed to `to`: the entry itself moves, and so does everything under a
-// renamed folder. A shared prefix that is not a folder boundary ('a' vs 'ab')
-// does not count as inside.
+// renamed folder, with the same folder-boundary rule as `isInside`.
 export function renamedPath(open: string, from: string, to: string): string {
   if (open === from) return to
-  if (open.startsWith(`${from}/`)) return to + open.slice(from.length)
+  if (isInside(open, from)) return to + open.slice(from.length)
   return open
 }
 

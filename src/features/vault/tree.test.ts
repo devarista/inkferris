@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildTree, movedPath, renamedPath } from './tree'
+import { buildTree, isInside, movedPath, renamedPath } from './tree'
 
 const e = (path: string, kind: 'file' | 'dir') => ({ path, name: path.split('/').pop()!, kind })
 
@@ -11,6 +11,19 @@ describe('buildTree', () => {
   })
   it('keeps an empty folder', () => {
     expect(buildTree([e('empty', 'dir')]).children[0].children).toEqual([])
+  })
+})
+
+describe('isInside', () => {
+  it('is true for the entry itself and everything under it', () => {
+    expect(isInside('a', 'a')).toBe(true)
+    expect(isInside('a/x.md', 'a')).toBe(true)
+    expect(isInside('a/b/c.md', 'a')).toBe(true)
+  })
+  it('is false for siblings and a shared prefix that is not a folder boundary', () => {
+    expect(isInside('b/x.md', 'a')).toBe(false)
+    expect(isInside('ab/x.md', 'a')).toBe(false)
+    expect(isInside('a.md', 'a')).toBe(false)
   })
 })
 
