@@ -6,7 +6,7 @@ import Editor from './lib/Editor.tsx'
 import Preview from './lib/Preview'
 import NoteList from './lib/NoteList'
 import ConfirmDialog from './lib/ConfirmDialog'
-import { confirmUnsaved } from './lib/confirm'
+import { confirmUnsaved, confirmConflict } from './lib/confirm'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 
 export default function App() {
@@ -17,6 +17,18 @@ export default function App() {
   const [draft, setDraft] = useState('')                        // editor text
   const [error, setError] = useState('')
   const dirty = note !== null && draft !== note.text
+
+  // Async flows re-read state through a ref after an await: the closure's
+  // copies are stale once the user has typed or switched notes meanwhile.
+  const live = useRef({ draft, note, current })
+  live.current = { draft, note, current }
+
+  // Note reads can overlap (a slow read of the old note, a fast one of the
+  // new); only the latest may land.
+  const readToken = useRef(0)
+  // Guards save() against a second Ctrl+S while the first is still awaiting:
+  // both would write the same expected mtime and one would see a false conflict.
+  const saving = useRef(false)
 
   const noteDir = current && vault
     ? vault.replace(/\\/g, '/') + '/' + current.split('/').slice(0, -1).join('/')
@@ -31,24 +43,44 @@ export default function App() {
   }
 
   async function save(): Promise<boolean> {
-    if (!current || !note || !dirty) return true
+    const { current: cur, note: n, draft: d } = live.current
+    if (!cur || !n || d === n.text || saving.current) return true
+    saving.current = true
     try {
-      setNote(await writeNote(current, draft, note))
+      const saved = await writeNote(cur, d, n)
+      setNote(saved)
       setError('')
       return true
     } catch (e) {
       if (e instanceof VaultError && e.kind === 'Conflict') {
-        if (confirm(`"${current}" changed on disk since you opened it.\nOverwrite with your version?`)) {
-          setNote({ ...note, mtime_ms: (await readNote(current)).mtime_ms })
-          return false // the user presses save again; state now has the fresh mtime
+        try {
+          const choice = await confirmConflict(`"${cur}" changed on disk since you opened it.`)
+          if (choice === 'overwrite') {
+            // Re-read for the fresh mtime only, keeping the draft: the next
+            // save then overwrites instead of conflicting again.
+            const fresh = await readNote(cur)
+            setNote({ ...n, mtime_ms: fresh.mtime_ms })
+            return false // the user presses save again
+          }
+          if (choice === 'reload') {
+            const fresh = await readNote(cur)
+            setNote(fresh)
+            setDraft(fresh.text)
+            setError('')
+            return true
+          }
+          // Cancel: keep the draft and the stale mtime, so the next save
+          // re-prompts rather than silently overwriting.
+          return false
+        } catch (e2) {
+          setError(message(e2))
+          return false
         }
-        const fresh = await readNote(current)
-        setNote(fresh)
-        setDraft(fresh.text)
-        return true
       }
       setError(message(e))
       return false
+    } finally {
+      saving.current = false
     }
   }
 
@@ -65,22 +97,33 @@ export default function App() {
     try {
       const root = await openVault()
       if (!root) return
+      // The Rust root is set already: drop the old vault's note first, so a
+      // failing listNotes cannot leave an editor bound to another vault.
       setVault(root)
-      setNotes(await listNotes())
       setCurrent(null); setNote(null); setDraft('')
       setError('')
+      setNotes(await listNotes())
     } catch (e) { setError(message(e)) }
   }
 
-  async function choose(path: string) {
-    if (path === current || !(await canLeave())) return
+  // Read and show a note. No unsaved-edit guard: callers decide first.
+  async function openNote(path: string): Promise<void> {
+    const token = ++readToken.current
     try {
       const n = await readNote(path)
+      if (token !== readToken.current) return // a newer read won
       setNote(n)
       setDraft(n.text)
       setCurrent(path)
       setError('')
-    } catch (e) { setError(message(e)) }
+    } catch (e) {
+      if (token === readToken.current) setError(message(e))
+    }
+  }
+
+  async function choose(path: string) {
+    if (path === current || !(await canLeave())) return
+    await openNote(path)
   }
 
   async function create(name: string) {
@@ -88,7 +131,7 @@ export default function App() {
     try {
       const path = await createNote(name)
       setNotes(await listNotes())
-      await choose(path)
+      await openNote(path) // the guard above already ran; do not prompt twice
     } catch (e) { setError(message(e)) }
   }
 
@@ -107,7 +150,11 @@ export default function App() {
       else unlisten = u
     })
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); latest.current.save() }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        // save() reports failures through the error bar; never float the promise.
+        latest.current.save().catch((err) => console.error('save', err))
+      }
     }
     window.addEventListener('keydown', key)
     return () => { disposed = true; unlisten?.(); window.removeEventListener('keydown', key) }
@@ -131,7 +178,7 @@ export default function App() {
             {note && <Editor key={current ?? ''} value={note.text} onChange={setDraft} />}
           </div>
           <div className="preview-pane">
-            {vault && <Preview source={draft} noteDir={noteDir} vaultRoot={vault} />}
+            {vault && <Preview source={draft} noteDir={noteDir} vaultRoot={vault} onOpenNote={choose} />}
           </div>
         </div>
       </div>
