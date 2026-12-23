@@ -21,6 +21,9 @@ pub fn set_vault(
     // Windows, which would not match the dunce-normalized paths vault::resolve
     // hands back (create_note strips the root off one of those).
     let canon = dunce::canonicalize(&path).map_err(|e| CommandError::Io(e.to_string()))?;
+    if !canon.is_dir() {
+        return Err(CommandError::Io("not a directory".into()));
+    }
     // Images are served over the asset protocol; its scope must include the
     // vault or every local image is blocked. Recursive: notes live in subdirs.
     // Grant the scope before storing the root so a failure leaves no half-open
@@ -32,10 +35,13 @@ pub fn set_vault(
     Ok(())
 }
 
+/// Lists notes under `dir`. An entry that cannot be read (permissions, a file
+/// deleted mid-walk, a broken link) is skipped rather than failing the whole
+/// listing: one bad file should not hide the rest of the vault. The top-level
+/// `read_dir` of the root still errors, since nothing could be listed.
 fn walk(root: &Path, dir: &Path, out: &mut Vec<NoteEntry>) -> Result<(), CommandError> {
     let entries = std::fs::read_dir(dir).map_err(|e| CommandError::Io(e.to_string()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| CommandError::Io(e.to_string()))?;
+    for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if name.starts_with('.') {
             continue;
@@ -43,11 +49,14 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<NoteEntry>) -> Result<(), Command
         // file_type() does not follow links: a symlink or junction is neither a
         // directory nor a file here, so it is skipped. Following one could list
         // notes outside the vault, or recurse forever on a link to an ancestor.
-        let ft = entry.file_type().map_err(|e| CommandError::Io(e.to_string()))?;
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let p = entry.path();
         if ft.is_dir() {
-            walk(root, &p, out)?;
-        } else if ft.is_file() && p.extension().is_some_and(|e| e == "md") {
+            // A subdirectory that cannot be read is skipped for the same reason.
+            let _ = walk(root, &p, out);
+        } else if ft.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
             let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
             out.push(NoteEntry { path: rel, name });
         }
@@ -81,13 +90,19 @@ pub fn write_note(
     note::write_note(&vault::resolve(&state, &path)?, &text, &line_ending, has_bom, expected_mtime_ms)
 }
 
+/// Adds the `.md` extension unless the name already ends with one, in any case
+/// (`NOTE.MD` is a markdown file too, and must not become `NOTE.MD.md`).
+fn note_file_name(name: &str) -> String {
+    if name.to_ascii_lowercase().ends_with(".md") { name.to_string() } else { format!("{name}.md") }
+}
+
 #[tauri::command]
 pub fn create_note(name: String, state: State<'_, VaultState>) -> Result<String, CommandError> {
     let root = state.0.lock().unwrap().clone().ok_or(CommandError::NoVault)?;
     if name.contains('/') || name.contains('\\') {
         return Err(CommandError::OutsideVault);
     }
-    let file_name = if name.ends_with(".md") { name } else { format!("{name}.md") };
+    let file_name = note_file_name(&name);
     let full = vault::resolve(&state, Path::new(&file_name))?;
     if full.exists() {
         return Err(CommandError::Io("note already exists".into()));
@@ -167,5 +182,44 @@ mod tests {
         assert_eq!(out.len(), 1);
         let _ = std::fs::remove_dir(&link);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn walk_lists_an_uppercase_md_extension() {
+        let root = fresh_dir("walk-upper");
+        std::fs::write(root.join("NOTE.MD"), b"x").unwrap();
+        std::fs::write(root.join("lower.md"), b"x").unwrap();
+        std::fs::write(root.join("not-a-note.txt"), b"x").unwrap();
+        let mut out = Vec::new();
+        walk(&root, &root, &mut out).unwrap();
+        let mut paths: Vec<&str> = out.iter().map(|e| e.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(paths, vec!["NOTE.MD", "lower.md"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn walk_skips_an_unreadable_subdirectory_instead_of_failing() {
+        let root = fresh_dir("walk-skip");
+        std::fs::write(root.join("real.md"), b"x").unwrap();
+        // A dangling directory link: file_type() says dir, read_dir() then errors.
+        let link = root.join("broken");
+        if !create_dir_link(&link, &root.join("does-not-exist")) {
+            eprintln!("skipping: cannot create a directory link in this environment");
+            return;
+        }
+        let mut out = Vec::new();
+        walk(&root, &root, &mut out).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].path, "real.md");
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn note_file_name_adds_md_only_when_missing_in_any_case() {
+        assert_eq!(note_file_name("hello"), "hello.md");
+        assert_eq!(note_file_name("hello.md"), "hello.md");
+        assert_eq!(note_file_name("UPPER.MD"), "UPPER.MD");
     }
 }
