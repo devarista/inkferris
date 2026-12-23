@@ -51,4 +51,42 @@ describe('renderMarkdown', () => {
     expect(decodeURIComponent(html)).toContain('D:/vault/etc/passwd.png')
     expect(decodeURIComponent(html)).not.toContain('D:/etc/passwd.png')
   })
+
+  it('strips a data: link but keeps a data: image', () => {
+    expect(render('[x](data:text/html,<b>hi</b>)')).not.toContain('data:')
+    expect(render('![x](data:image/png;base64,AAAA)')).toContain('data:image/png')
+  })
+
+  it('strips an asset: link but keeps an asset: image', () => {
+    expect(render('[x](asset://localhost/D:/vault/a)')).not.toContain('asset:')
+    // Image srcs are rewritten to asset URLs, so the rendered image is the proof.
+    expect(render('![a](pic.png)')).toContain('asset://localhost/')
+  })
+
+  it('decodes a percent-encoded image path exactly once', () => {
+    const html = render('![a](my%20pic.png)')
+    expect(decodeURIComponent(html)).toContain('D:/vault/notes/my pic.png')
+    expect(html).not.toContain('%2520')
+  })
+
+  it('handles a literal space in an angle-bracket destination', () => {
+    const html = render('![a](<img/pic 1.png>)')
+    expect(decodeURIComponent(html)).toContain('D:/vault/notes/img/pic 1.png')
+    expect(html).not.toContain('%2520')
+  })
+
+  it('handles a non-ASCII image name', () => {
+    const html = render('![a](café.png)')
+    expect(decodeURIComponent(html)).toContain('D:/vault/notes/café.png')
+  })
+
+  it('keeps a malformed escape as-is instead of dropping the segment', () => {
+    const html = render('![a](bad%zz.png)')
+    expect(decodeURIComponent(html)).toContain('D:/vault/notes/bad%zz.png')
+  })
+
+  it('does not decode the vault path itself', () => {
+    const html = renderMarkdown('![a](pic.png)', 'D:/vault/a%20b', 'D:/vault/a%20b')
+    expect(decodeURIComponent(html)).toContain('D:/vault/a%20b/pic.png')
+  })
 })
