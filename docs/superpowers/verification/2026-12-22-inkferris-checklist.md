@@ -2,93 +2,128 @@
 
 Date: 2026-12-23 · Branch: `feat/inkferris-v1` · Platform: Windows 11, Git Bash
 
+**Status: PENDING THE HUMAN PASS.** The automated suite is green (Step 1). The
+manual items below need a person at the window; each has exact steps and what to
+capture. This record is not final until every item is marked.
+
 Legend: PASS = verified with evidence · FAIL = verified broken · BLOCKED-FOR-HUMAN =
 cannot be verified without a person clicking/typing in the window.
+
+## Correction to the earlier record
+
+**RETRACTED:** the earlier conclusion that "the vault could not be opened
+programmatically". IPC demonstrably worked in the running app: a window destroy
+request over IPC succeeded once `core:window:allow-destroy` was granted
+(e164f40). So the unsupported part was the conclusion, not the evidence: what
+cannot be driven is the *native folder picker* dialog, and no IPC attempt to
+open a vault was shown to fail. A vault can be opened over IPC by calling
+`set_vault` with a path directly, or by the human clicking Open Vault.
+
+**Updated:** the `window.confirm` ledger item no longer applies. The save
+conflict prompt now uses the in-app `ConfirmDialog` (Overwrite / Reload from
+disk / Cancel), so it should be checked there instead (item 8).
 
 ## Step 1: Automated suite
 
 Command (brief): `cd src-tauri && cargo test && cd .. && npm test && npm run check && npm run build`
 
-- [x] **PASS** `cargo test`: 14 passed, 0 failed (lib), 0 tests in the bin, 0 doctests.
-  - vault 5, note 7, commands 2. The brief expected "vault 4, note 6 = 10"; the
-    suite has grown since and is fully green.
-  - Includes CRLF/BOM round-trip (`round_trip_preserves_crlf_and_bom`), Latin-1
-    rejection (`rejects_non_utf8`) and the stale-mtime conflict test.
-- [x] **PASS** `npm test`: vitest 1 file, 9 tests passed.
+- [x] **PASS** `cargo test` (re-run after the final fix wave: 17 passed).
+- [x] **PASS** `npm test`: vitest, 27 tests in 3 files (markdown 16, links 8, Preview 3).
 - [x] **PASS** `npm run check`: `tsc --noEmit`, exit 0.
 - [x] **PASS** `npm run build`: Vite build clean. Warning only: the JS chunk is
-  951 kB (>500 kB), a size hint, not an error.
+  large (>500 kB), a size hint, not an error.
+
+## Setup: scratch vault
+
+Run from the repo root in Git Bash. The vault lives under `.superpowers/`, which
+is gitignored, so it is local scratch and never committed.
+
+```bash
+VAULT=".superpowers/sdd/2026-12-22-inkferris/e2e-vault"
+mkdir -p "$VAULT/sub"
+printf 'x\r\ny\r\n' > "$VAULT/a.md"      # CRLF file, for item 9
+printf 'caf\xe9' > "$VAULT/latin.md"     # Latin-1 (invalid UTF-8), for item 10
+printf '# b\n' > "$VAULT/b.md"
+printf '# c\n' > "$VAULT/sub/c.md"
+# pic.png next to the note, for item 4 (any small PNG works):
+cp path/to/pic.png "$VAULT/pic.png"
+```
+
+Then start the app with `npm run tauri dev`.
 
 ## Step 2: Manual checklist against the running app
 
-Setup: `npm run tauri dev` was launched and the window appeared (title
-"Inkferris", responding). Steps that need clicks were driven through the WebView2
-DevTools protocol (remote debugging port) on the real running app; native OS
-dialogs cannot be driven this way.
-
-1. Open Vault on a scratch folder with `a.md`, `b.md`, `sub/c.md`.
-   **BLOCKED-FOR-HUMAN**: the Open Vault folder picker is a native dialog that
-   does not take focus in this headless session, so the vault could not be opened
-   programmatically. The recursion/branch logic behind the list is covered by
-   `list_notes`' Rust tests (`walk_*`). Steps 2-10 all depend on this, and each was
-   driven as far as it can go without an open vault.
-   Human steps: run `npm run tauri dev`, click Open Vault, pick
-   `.superpowers/sdd/2026-12-22-inkferris/e2e-vault`, expect `a.md`, `b.md`,
-   `crlf.md`, `latin.md`, `sub/c.md` listed.
-2. Create note `hello`; it appears in the list and opens empty.
-   **BLOCKED-FOR-HUMAN** (needs a vault open). Rust `create_note` is covered by
-   the path checks in `vault.rs` tests.
-3. Type `# Hello` + table + `- [x] task` + fenced code; preview updates ~1s.
-   **PARTIAL, PASS on rendering**: rendered through the real `renderMarkdown`
-   module inside the running WebView: h1, `<table>`, task checkbox and fenced
-   `<pre><code>` all produced. The debounce is 150 ms (`Preview.tsx`). Typing
-   into the editor itself is BLOCKED-FOR-HUMAN.
-4. `pic.png` next to the note shows; `![p](../../outside.png)` does not load.
-   **BLOCKED-FOR-HUMAN** for the visual result: images load over the asset
-   protocol, whose scope is granted by `set_vault`, and no vault could be opened
-   (asset request returns HTTP 403 without an open vault). The escaping half is
-   proven: `renderMarkdown` clamps `..` at the vault root (unit test
-   `clamps parent segments at the vault root`).
-5. Save (Ctrl+S) clears the `*` marker; reopen matches.
-   **BLOCKED-FOR-HUMAN**. Ctrl+S was dispatched in the real window and is a
-   no-op with no note open, as expected.
-6. Edit then click another note: save/discard/cancel dialog; Cancel keeps edits.
-   **BLOCKED-FOR-HUMAN** (needs notes). The dialog is an in-app React component
-   (`ConfirmDialog.tsx`), not a native one.
-7. Edit then close the window: same dialog; Cancel keeps the window open.
-   **BLOCKED-FOR-HUMAN**. Related, verified by IPC in the running app: close
-   request with no unsaved edits leads to the window being destroyed (process
-   exits cleanly). The Cancel branch needs a human with a dirty note.
-8. Modify `a.md` externally, then save in the app: overwrite prompt.
-   **BLOCKED-FOR-HUMAN**. Backend conflict detection is covered by
-   `stale_mtime_is_a_conflict_and_leaves_file`, which asserts the file on disk is
-   left unchanged.
-9. CRLF file stays CRLF after an app save.
-   **BLOCKED-FOR-HUMAN** for the UI save. Round-trip is covered by the Rust test
-   `round_trip_preserves_crlf_and_bom` (CRLF + BOM preserved). `file` reports
-   `crlf.md` as CRLF before any app save.
-10. Open a Latin-1 file: error message, file untouched.
-    **BLOCKED-FOR-HUMAN** for the UI message (App.tsx maps `NotUtf8` to
-    "This file is not UTF-8 text, so it cannot be opened safely."). Backend is
-    covered by `rejects_non_utf8`; `latin.md` is ISO-8859-1 on disk.
-11. Paste a 2 MB Markdown file: typing stays responsive.
-    **BLOCKED-FOR-HUMAN** (needs human typing judgement). The preview debounce
-    (150 ms) exists to keep this cheap.
-
-Ledger items:
-- CRLF/BOM round-trip: covered by Rust test (PASS at the backend level).
-- Latin-1 rejection: covered by Rust test (PASS at the backend level).
-- `window.confirm` rendering in WebView2: **BLOCKED-FOR-HUMAN**. The app uses an
-  in-app `ConfirmDialog` for unsaved edits, but the conflict overwrite prompt in
-  `App.tsx` still calls `window.confirm`, so a human should trigger a conflict
-  to see how it renders.
-- Window close button: **BLOCKED-FOR-HUMAN** for the click itself. Programmatic
-  destroy succeeds after the `core:window:allow-destroy` grant (e164f40).
-
-## Step 3: Result
-
-- Automated suite: 4 of 4 PASS.
-- Manual items: 0 FAIL; item 3 renders PASS but its typing half is
-  BLOCKED-FOR-HUMAN; items 1, 2, 4-11 BLOCKED-FOR-HUMAN, each with its exact
-  human steps above. No FAIL was found, so nothing is sent back to an earlier
-  task.
+1. Open Vault on the scratch folder.
+   Steps: click Open Vault, pick the `e2e-vault` folder.
+   Expect: `a.md`, `b.md`, `latin.md`, `pic.png` not listed (not markdown),
+   `sub/c.md` listed, sorted by path.
+   Capture: the exact list shown.
+2. Create note `hello`.
+   Steps: type `hello` in the new-note field, press Create.
+   Expect: `hello.md` appears in the list and opens empty in the editor.
+   Capture: the list entry and the empty editor.
+3. Markdown rendering while typing.
+   Steps: in `hello.md` type `# Hello`, a GFM table, `- [x] task`, and a fenced
+   code block.
+   Expect: the preview shows an h1, a real table, a checked checkbox and a
+   `<pre><code>` block, updating within about a second of the last keystroke
+   (the debounce is 150 ms).
+   Capture: a screenshot of the preview.
+4. Local images and escaping.
+   Steps: in `a.md` write `![p](pic.png)` on one line and `![p](../../outside.png)`
+   on another (put an `outside.png` two levels above the vault to be thorough).
+   Expect: the first shows the image; the second does not load (it clamps at the
+   vault root, so it points inside the vault and finds nothing there).
+   Capture: whether each renders as an image, a broken-image icon, or blank.
+5. Save with Ctrl+S.
+   Steps: edit `a.md`, press Ctrl+S.
+   Expect: the `*` marker in the header clears; switching away and back shows
+   the same text.
+   Capture: the header before and after.
+6. Unsaved-edit guard when switching notes.
+   Steps: edit `a.md` without saving, click `b.md`.
+   Expect: an in-app dialog ("a.md has unsaved changes.", Save / Discard /
+   Cancel). Cancel keeps `a.md` open with the edits; Discard opens `b.md`
+   without saving; Save writes `a.md` then opens `b.md`.
+   Capture: the exact dialog text and what each button did.
+7. Unsaved-edit guard on window close.
+   Steps: edit a note, click the window close button.
+   Expect: the same dialog; Cancel keeps the window open.
+   Capture: the window state after Cancel.
+8. Save conflict (external modification).
+   Steps: with `a.md` open in the app, run
+   `printf 'changed\n' >> "$VAULT/a.md"` in another terminal, type in the app,
+   press Ctrl+S.
+   Expect: the conflict dialog ("a.md changed on disk since you opened it.",
+   Overwrite / Reload from disk / Cancel). Overwrite keeps your draft and the
+   next save writes it; Reload from disk replaces the editor with the disk
+   text; Cancel keeps your draft AND the stale mtime, so the next save prompts
+   again.
+   Capture: the exact dialog text, and what each of the three choices did
+   (check the file on disk after each).
+9. CRLF stays CRLF after an app save.
+   Steps: `file "$VAULT/a.md"` and `od -c "$VAULT/a.md" | head -3` before, open
+   `a.md` in the app, add a line, Ctrl+S, run both again.
+   Expect: `file` still says "CRLF line terminators" and `od` still shows
+   `\r \n` at every line end.
+   Capture: the before/after `file` and `od` output.
+10. Latin-1 file is rejected, not corrupted.
+    Steps: open `latin.md` in the app, then `od -c "$VAULT/latin.md"`.
+    Expect: the error bar reads exactly "This file is not UTF-8 text, so it
+    cannot be opened safely." and the bytes are still `c a f 351` (unchanged).
+    Capture: the exact error text and the `od` output.
+11. Large note stays responsive.
+    Steps: create a ~2 MB markdown file
+    (`yes 'a line of text' | head -c 2000000 > "$VAULT/big.md"`), open it, and
+    type in the middle.
+    "Responsive" means: keystrokes appear without a perceptible delay (no
+    visible lag), scrolling stays smooth, and the preview catches up within
+    about a second after typing stops.
+    Capture: your judgment plus CPU seen in Task Manager while typing.
+12. (New, from the final fix wave) Preview links.
+    Steps: in a note write `[x](https://example.com)`, `[y](b.md)` and
+    `[z](javascript:alert(1))`, then click each in the preview.
+    Expect: nothing navigates away from the app; `b.md` opens (through the
+    unsaved-edit guard); the http link does nothing (the opener plugin is not
+    installed); the javascript: link is not rendered as a link at all.
+    Capture: what each click did.
