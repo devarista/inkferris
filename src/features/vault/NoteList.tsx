@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import type { NoteEntry } from '../../lib/api'
-import { FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon } from '../../components/icons'
+import { EditIcon, FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon } from '../../components/icons'
 
 type Props = {
   notes: NoteEntry[]; current: string | null
@@ -9,12 +9,16 @@ type Props = {
   onOpen: (path: string) => void
   onCreate: (name: string, parent: string) => void
   onCreateFolder: (path: string) => void
+  onRename: (path: string, newName: string) => void
   onOpenVault: () => void
 }
 
 // What the inline input is for: a note at the vault root, a folder, or a note
 // inside one folder. `folder` is the vault-relative parent for notes.
 type Composing = { kind: 'note' | 'folder'; folder: string }
+
+// The row being renamed in place, and the name typed so far.
+type Renaming = { path: string; name: string }
 
 // A vault-relative path split for display: last segment is the title, the
 // rest is the folder shown beneath it.
@@ -30,11 +34,13 @@ function groupOf(path: string): string {
   return i === -1 ? '' : path.slice(0, i)
 }
 
-export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onCreate, onCreateFolder, onOpenVault }: Props) {
+export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onCreate, onCreateFolder, onRename, onOpenVault }: Props) {
   const [query, setQuery] = useState('')
   const [composing, setComposing] = useState<Composing | null>(null)
   const [newName, setNewName] = useState('')
+  const [renaming, setRenaming] = useState<Renaming | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const renameInput = useRef<HTMLInputElement>(null)
 
   // Folders get their own rows; the grouped list below holds notes only.
   const files = useMemo(() => notes.filter((n) => n.kind === 'file'), [notes])
@@ -58,6 +64,37 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     setNewName('')
     requestAnimationFrame(() => input.current?.focus())
   }
+
+  // Rename starts from the displayed name: the last segment, minus `.md` for
+  // a file (the extension comes back on commit, so it is not editable here).
+  function startRename(entry: NoteEntry) {
+    const title = entry.path.split('/').pop() ?? entry.path
+    setRenaming({ path: entry.path, name: entry.kind === 'file' ? title.replace(/\.md$/i, '') : title })
+    requestAnimationFrame(() => { renameInput.current?.focus(); renameInput.current?.select() })
+  }
+
+  function commitRename() {
+    if (!renaming) return
+    const name = renaming.name.trim()
+    const oldTitle = (renaming.path.split('/').pop() ?? '').replace(/\.md$/i, '')
+    setRenaming(null)
+    if (!name || name === oldTitle) return
+    onRename(renaming.path, name)
+  }
+
+  const renameField = (
+    <input
+      ref={renameInput} className="rename-input" value={renaming?.name ?? ''}
+      onChange={(e) => setRenaming((r) => (r ? { ...r, name: e.target.value } : r))}
+      onBlur={() => setRenaming(null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') { e.preventDefault(); commitRename() }
+        if (e.key === 'Escape') setRenaming(null)
+      }}
+      aria-label="New name"
+      spellCheck={false}
+    />
+  )
 
   function submit(e: React.FormEvent) {
     e.preventDefault()
@@ -153,14 +190,24 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
           <div key={f.path} className="folder-item" title={f.path}>
             <span className="name">
               <FolderIcon size={13} />
-              <span>{f.path}</span>
+              {renaming?.path === f.path ? renameField : <span>{f.path}</span>}
             </span>
-            <button
-              className="row-action" onClick={() => startCompose('note', f.path)}
-              title={`New note in ${f.path}`} aria-label={`New note in ${f.path}`}
-            >
-              <PlusIcon size={13} />
-            </button>
+            {renaming?.path !== f.path && (
+              <>
+                <button
+                  className="row-action" onClick={() => startRename(f)}
+                  title={`Rename ${f.path}`} aria-label={`Rename ${f.path}`}
+                >
+                  <EditIcon size={13} />
+                </button>
+                <button
+                  className="row-action" onClick={() => startCompose('note', f.path)}
+                  title={`New note in ${f.path}`} aria-label={`New note in ${f.path}`}
+                >
+                  <PlusIcon size={13} />
+                </button>
+              </>
+            )}
           </div>
         ))}
         {groups.map(([group, list]) => (
@@ -169,11 +216,24 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
             {list.map((n) => {
               const { title, dir } = split(n.path)
               const active = n.path === current
+              const editing = renaming?.path === n.path
+              // While renaming, the row is a plain div: an input inside a
+              // button is invalid, and the button would swallow its events.
+              if (editing) {
+                return (
+                  <div key={n.path} className={`note-item${active ? ' active' : ''}`} title={n.path}>
+                    <span className="title">{renameField}</span>
+                    {dir && <span className="dir">{dir}</span>}
+                  </div>
+                )
+              }
               return (
                 <button
                   key={n.path}
                   className={`note-item${active ? ' active' : ''}`}
                   onClick={() => onOpen(n.path)}
+                  onDoubleClick={() => startRename(n)}
+                  onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startRename(n) } }}
                   aria-current={active ? 'true' : undefined}
                   title={n.path}
                 >

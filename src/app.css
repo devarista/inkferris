@@ -212,6 +212,14 @@ kbd {
 .row-action:hover { background: var(--ferric-tint); color: var(--ferric); }
 .row-action:focus-visible { opacity: 1; outline: 1px solid var(--ferric); }
 
+/* In-place rename: the row's title becomes an input that matches its type. */
+.rename-input {
+  flex: 1; min-width: 0; width: 100%;
+  font: inherit; font-size: inherit; font-weight: inherit; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--ferric); border-radius: var(--r-sm);
+  padding: 1px 5px; outline: none;
+}
+
 .rail-empty { padding: 24px 14px; color: var(--ink-3); font-size: 13px; line-height: 1.55; }
 .rail-empty p { margin: 0 0 6px; }
 .rail-empty .hint { color: var(--ink-4); font-size: 12px; }

@@ -53,3 +53,5 @@ export async function writeNote(path: string, text: string, n: NoteFile): Promis
 export const createNote = (name: string, parent: string) => call<string>('create_note', { name, parent })
 
 export const createFolder = (path: string) => call<string>('create_folder', { path })
+
+export const renameEntry = (path: string, newName: string) => call<string>('rename_entry', { path, newName })

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { openVault, listNotes, readNote, writeNote, createNote, createFolder, VaultError,
+import { openVault, listNotes, readNote, writeNote, createNote, createFolder, renameEntry, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
 import NoteList from './features/vault/NoteList'
 import ConfirmDialog from './components/ConfirmDialog'
@@ -178,6 +178,26 @@ export default function App() {
     } catch (e) { setError(message(e)) }
   }
 
+  // Rename a note or folder. The open note is affected when it is the renamed
+  // entry itself or lives under a renamed folder: guard its unsaved edits
+  // first, then re-open it at the path the rename produced.
+  async function rename(path: string, newName: string) {
+    const affected = current !== null && (current === path || current.startsWith(`${path}/`))
+    if (affected && !(await canLeave())) return
+    try {
+      const renamed = await renameEntry(path, newName)
+      const entries = await listNotes()
+      setNotes(entries)
+      if (affected && current !== null) {
+        const next = current === path ? renamed : `${renamed}/${current.slice(path.length + 1)}`
+        // Re-open only if the renamed note is still a note: a folder rename
+        // keeps its contents, but a file rename could have lost the .md.
+        if (entries.some((e) => e.path === next && e.kind === 'file')) await openNote(next)
+        else { setCurrent(null); setNote(null); setDraft('') }
+      }
+    } catch (e) { setError(message(e)) }
+  }
+
   // The keydown and close handlers always see the latest state, without
   // re-subscribing (and re-registering the Tauri listener) on every keystroke.
   const latest = useRef({ save, canLeave, mode, setMode, setRailOpen })
@@ -241,7 +261,7 @@ export default function App() {
           <NoteList
             notes={notes} current={current} vault={vault}
             dirtyPath={dirty ? current : null}
-            onOpen={choose} onCreate={create} onCreateFolder={makeFolder} onOpenVault={openFolder}
+            onOpen={choose} onCreate={create} onCreateFolder={makeFolder} onRename={rename} onOpenVault={openFolder}
           />
         </aside>
         <div className="rail-scrim" onClick={() => setRailOpen(false)} />

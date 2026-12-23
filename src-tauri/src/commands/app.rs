@@ -165,6 +165,38 @@ fn make_note(state: &VaultState, name: &str, parent: &str) -> Result<String, Com
     Ok(rel)
 }
 
+#[tauri::command]
+pub fn rename_entry(path: String, new_name: String, state: State<'_, VaultState>) -> Result<String, CommandError> {
+    rename_entry_in(&state, &path, &new_name)
+}
+
+/// Renames the note or folder at `path` to `new_name` (a single segment; `.md`
+/// is added to a file unless already present) and returns its new
+/// vault-relative path. Both endpoints resolve through `vault::resolve`, so a
+/// rename cannot escape the vault, and the new name has no separator, so the
+/// target is always a sibling of the source: a rename can never move an entry
+/// inside itself. An occupied target is refused, including renaming an entry
+/// to its own name. A hidden name is refused for the same reason as in
+/// `make_note`: `walk` skips it, so the entry would vanish from the list.
+fn rename_entry_in(state: &VaultState, path: &str, new_name: &str) -> Result<String, CommandError> {
+    if new_name.is_empty() || new_name.contains('/') || new_name.contains('\\') || new_name == "." || new_name == ".." {
+        return Err(CommandError::OutsideVault);
+    }
+    if new_name.starts_with('.') {
+        return Err(CommandError::Io("names cannot start with a dot".into()));
+    }
+    let full = vault::resolve(state, Path::new(path))?;
+    let name = if full.is_file() { note_file_name(new_name) } else { new_name.to_string() };
+    let parent = path.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+    let rel = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
+    let target = vault::resolve(state, Path::new(&rel))?;
+    if target.exists() {
+        return Err(CommandError::Io("a note or folder with that name already exists".into()));
+    }
+    std::fs::rename(&full, &target).map_err(|e| CommandError::Io(e.to_string()))?;
+    Ok(rel)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,6 +384,47 @@ mod tests {
         vault::set_root(&s, root.clone());
         assert!(make_note(&s, ".secret", "").is_err());
         assert!(!root.join(".secret.md").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_keeps_the_md_extension_and_refuses_to_overwrite() {
+        let root = fresh_dir("rename");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a/x.md"), b"").unwrap();
+        assert_eq!(rename_entry_in(&s, "a/x.md", "y").unwrap(), "a/y.md");
+        std::fs::write(root.join("a/z.md"), b"").unwrap();
+        assert!(rename_entry_in(&s, "a/y.md", "z.md").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_refuses_a_hidden_name() {
+        let root = fresh_dir("rename-hidden");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        std::fs::write(root.join("x.md"), b"").unwrap();
+        std::fs::create_dir_all(root.join("d")).unwrap();
+        assert!(rename_entry_in(&s, "x.md", ".secret").is_err());
+        assert!(rename_entry_in(&s, "d", ".hidden").is_err());
+        assert!(root.join("x.md").exists());
+        assert!(!root.join(".secret.md").exists());
+        assert!(root.join("d").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_folder_returns_the_normalized_relative_path() {
+        let root = fresh_dir("rename-dir");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        std::fs::create_dir_all(root.join("a/inner")).unwrap();
+        // The returned path must be one list_notes can report back.
+        assert_eq!(rename_entry_in(&s, "a", "b").unwrap(), "b");
+        assert!(root.join("b/inner").is_dir());
+        assert!(!root.join("a").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

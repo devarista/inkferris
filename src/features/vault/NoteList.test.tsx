@@ -40,7 +40,7 @@ afterEach(() => {
 
 const base = {
   current: null, vault: 'D:/vault',
-  onOpen: () => {}, onCreate: () => {}, onCreateFolder: () => {}, onOpenVault: () => {},
+  onOpen: () => {}, onCreate: () => {}, onCreateFolder: () => {}, onRename: () => {}, onOpenVault: () => {},
 }
 
 describe('NoteList', () => {
@@ -94,5 +94,59 @@ describe('NoteList', () => {
   it('does not claim nothing matches when only folders exist', () => {
     mount(<NoteList {...base} notes={[{ path: 'sub', name: 'sub', kind: 'dir' }]} />)
     expect(host!.querySelector('.rail-empty')).toBeNull()
+  })
+
+  it('renames a note from its row: double-click pre-fills the name without .md, Enter commits', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'sub/a.md', name: 'a.md', kind: 'file' }]}
+        onRename={(p, n) => calls.push([p, n])}
+      />,
+    )
+    const row = host!.querySelector<HTMLButtonElement>('.note-item')!
+    act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    const input = host!.querySelector<HTMLInputElement>('.note-item input')!
+    expect(input.value).toBe('a')
+    type(input, 'b')
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(calls).toEqual([['sub/a.md', 'b']])
+    expect(host!.querySelector('.note-item input')).toBeNull()
+  })
+
+  it('renames a folder from its row action, pre-filled with the last segment', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'sub/deep', name: 'deep', kind: 'dir' }]}
+        onRename={(p, n) => calls.push([p, n])}
+      />,
+    )
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Rename sub/deep"]')!.click())
+    const input = host!.querySelector<HTMLInputElement>('.folder-item input')!
+    expect(input.value).toBe('deep')
+    type(input, 'shallow')
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    expect(calls).toEqual([['sub/deep', 'shallow']])
+  })
+
+  it('opens the rename input with F2 and cancels with Escape', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'a.md', name: 'a.md', kind: 'file' }]}
+        onRename={(p, n) => calls.push([p, n])}
+      />,
+    )
+    const row = host!.querySelector<HTMLButtonElement>('.note-item')!
+    act(() => row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })))
+    const input = host!.querySelector<HTMLInputElement>('.note-item input')!
+    type(input, 'b')
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(calls).toEqual([])
+    expect(host!.querySelector('.note-item input')).toBeNull()
   })
 })
