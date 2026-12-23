@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 
-export type NoteEntry = { path: string; name: string }
+export type NoteEntry = { path: string; name: string; kind: 'file' | 'dir' }
 export type LineEnding = 'LF' | 'CRLF'
 export type NoteFile = { text: string; line_ending: LineEnding; has_bom: boolean; mtime_ms: number }
 
@@ -32,11 +32,14 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   }
 }
 
+// Sets the vault root and returns its canonical path (the directory as the
+// backend resolved it), which is what the app shows and compares.
+export const setVault = (path: string) => call<string>('set_vault', { path })
+
 export async function openVault(): Promise<string | null> {
   const picked = await open({ directory: true, multiple: false, title: 'Open vault folder' })
   if (!picked) return null
-  await call<void>('set_vault', { path: picked })
-  return picked
+  return setVault(picked)
 }
 
 export const listNotes = () => call<NoteEntry[]>('list_notes')
@@ -50,4 +53,12 @@ export async function writeNote(path: string, text: string, n: NoteFile): Promis
   return { ...n, text, mtime_ms }
 }
 
-export const createNote = (name: string) => call<string>('create_note', { name })
+export const createNote = (name: string, parent: string) => call<string>('create_note', { name, parent })
+
+export const createFolder = (path: string) => call<string>('create_folder', { path })
+
+export const renameEntry = (path: string, newName: string) => call<string>('rename_entry', { path, newName })
+
+export const moveEntry = (path: string, newParent: string) => call<string>('move_entry', { path, newParent })
+
+export const deleteEntry = (path: string) => call<void>('delete_entry', { path })

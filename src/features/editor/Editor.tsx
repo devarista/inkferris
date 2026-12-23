@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { EditorView } from '@codemirror/view'
-import { createEditor, setDoc } from './editor'
+import { createEditor, setDoc } from './codemirror'
 
 type Props = {
   value: string
@@ -8,18 +8,26 @@ type Props = {
   // disk). `value` also changes on save echoes, which must be ignored.
   loadKey: number
   onChange: (text: string) => void
+  // Saving from inside the editor (Ctrl+S) keeps the keystroke in the editor.
+  onSave?: () => void
 }
 
-export default function Editor({ value, loadKey, onChange }: Props) {
+export default function Editor({ value, loadKey, onChange, onSave }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | undefined>(undefined)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+  const onSaveRef = useRef(onSave)
+  onSaveRef.current = onSave
   const valueRef = useRef(value)
   valueRef.current = value
 
   useEffect(() => {
-    view.current = createEditor(host.current!, valueRef.current, (t) => onChangeRef.current(t))
+    view.current = createEditor(
+      host.current!, valueRef.current,
+      (t) => onChangeRef.current(t),
+      () => onSaveRef.current?.(),
+    )
     return () => view.current?.destroy()
     // Mount once: the editor owns its state after creation.
   }, [])
@@ -31,5 +39,5 @@ export default function Editor({ value, loadKey, onChange }: Props) {
     if (view.current) setDoc(view.current, valueRef.current)
   }, [loadKey])
 
-  return <div ref={host} className="editor" style={{ height: '100%', overflow: 'auto' }} />
+  return <div ref={host} className="editor-host" />
 }
