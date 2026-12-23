@@ -232,12 +232,16 @@ pub fn delete_entry(path: String, state: State<'_, VaultState>) -> Result<(), Co
 /// Sends the note or folder at `path` to the OS trash (recoverable; never a
 /// hard delete) and returns nothing. The vault root itself is refused: a
 /// trashed vault would leave the app pointing at a folder that no longer
-/// exists.
+/// exists. The check is on the resolved path, not the string: ".", "sub/.."
+/// and "" all resolve to the root.
 fn delete_entry_in(state: &VaultState, path: &str) -> Result<(), CommandError> {
     if path.trim_matches('/').is_empty() {
         return Err(CommandError::OutsideVault);
     }
     let full = vault::resolve(state, Path::new(path))?;
+    if full == vault::root(state)? {
+        return Err(CommandError::OutsideVault);
+    }
     trash::delete(&full).map_err(|e| CommandError::Io(e.to_string()))
 }
 
@@ -477,6 +481,12 @@ mod tests {
         let s = vault::VaultState::default();
         vault::set_root(&s, root.clone());
         assert!(delete_entry_in(&s, "").is_err());
+        // Not just the empty string: any path that resolves to the root
+        // ("." or "sub/..") would trash the whole vault.
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert!(delete_entry_in(&s, ".").is_err());
+        assert!(delete_entry_in(&s, "sub/..").is_err());
+        assert!(root.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
