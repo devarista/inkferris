@@ -257,49 +257,60 @@ export default function App() {
   // that happens to share the name). The text is read before anything is
   // created, and the name is made unique against the vault. A dropped folder
   // falls back to the Open Vault dialog (a folder's path is not exposed
-  // either). No unsaved-edit guard: the caller (drop) decides first.
-  async function importDroppedFile(item: DroppedItem) {
+  // either). No unsaved-edit guard: the caller (drop) decides first. Reports
+  // whether a note was actually added, so the caller only says so when true.
+  async function importDroppedFile(item: DroppedItem): Promise<boolean> {
     if (item.isDirectory || !item.file) {
       setError(`"${item.name}" is a folder. To open it as the vault, choose it in the vault dialog.`)
       await pickVault()
-      return
+      return false
     }
     const file = item.file
     if (!vault) {
       setError(`Open a vault first: "${file.name}" can then be added to it as a new note.`)
-      return
+      return false
     }
     let text: string
     try {
       text = await file.text()
     } catch (e) {
       setError(`"${file.name}" could not be read: ${message(e)}`)
-      return
+      return false
     }
     const choice = await confirmAdd(`"${file.name}" was dropped from outside the app. Add it as a new note in this vault?`)
-    if (choice !== 'add') return
+    if (choice !== 'add') return false
     try {
       const entries = await listNotes()
       const name = freeNoteName(file.name, entries.map((n) => n.path))
       const path = await createNote(name, '')
-      await writeNote(path, text, { text: '', line_ending: 'LF', has_bom: false, mtime_ms: 0 })
+      // A just-created file has a real mtime, never 0: write_note refuses a
+      // mismatched one as a conflict, so the note is read back and written
+      // against what the file actually is.
+      const created = await readNote(path)
+      await writeNote(path, text, created)
       setNotes(await listNotes())
       await openNote(path)
       setMode('edit')
       setError('')
-    } catch (e) { setError(message(e)) }
+      return true
+    } catch (e) {
+      setError(message(e))
+      return false
+    }
   }
 
   // Handle one or more items dropped from the OS. Only the first is opened
   // (one vault, one note at a time); the rest are reported, never silently
-  // lost. canLeave() can reject or throw on its own (a save that fails on
+  // lost, and only when the first really was handled (a failed or cancelled
+  // import has its own message, which the count must not overwrite).
+  // canLeave() can reject or throw on its own (a save that fails on
   // conflict-cancel or a write error), and that must not vanish either.
   async function drop(items: DroppedItem[]) {
     if (!items.length) return
     try {
       if (!(await canLeave())) return
-      await importDroppedFile(items[0])
-      if (items.length > 1) setError(manyDroppedMessage(items.length))
+      const handled = await importDroppedFile(items[0])
+      if (handled && items.length > 1) setError(manyDroppedMessage(items.length))
     } catch (e) { setError(message(e)) }
   }
 
@@ -337,6 +348,15 @@ export default function App() {
     }
     const dropped = (e: DragEvent) => {
       if (!hasFiles(e)) return
+      // A drop inside the editor is CodeMirror's: its own core drop handler
+      // inserts the dropped text into the open note (and marks it dirty).
+      // Importing it as a new note too would handle one drop twice, and the
+      // unsaved-changes dialog would then not undo the insertion. The editor
+      // has no file-drop alternative, so it keeps the drop there.
+      if ((e.target as Element | null)?.closest?.('.editor-host')) return
+      // Another handler already took it (the rail's in-tree drop calls
+      // preventDefault): do not act on the same drop again.
+      if (e.defaultPrevented) return
       e.preventDefault()
       setDropActive(false)
       // WebView2 exposes no absolute path on a dropped item (unlike

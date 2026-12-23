@@ -10,8 +10,10 @@ type Props = {
   onOpen: (path: string) => void
   onCreate: (name: string, parent: string) => void
   onCreateFolder: (path: string) => void
-  onRename: (path: string, newName: string) => void
-  onMove: (path: string, newParent: string) => void
+  // May return a promise (App's handlers do): the fold state follows the
+  // rename/move only once it settled, since a refused one keeps the old path.
+  onRename: (path: string, newName: string) => unknown
+  onMove: (path: string, newParent: string) => unknown
   onDelete: (path: string) => void
   onOpenVault: () => void
 }
@@ -74,9 +76,10 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   // A rename or move keeps the folder's identity: carry its fold state (and
   // the state of everything folded under it) to the new path, so the folder
   // does not pop open. The event handlers know both ends exactly, so they map
-  // it directly rather than guessing from the new listing.
-  function remapFolded(from: string, to: string) {
-    setFolded((prev) => {
+  // it directly rather than guessing from the new listing; and only once the
+  // operation succeeded, since a refused one leaves the path as it was.
+  function remapAfter(result: unknown, from: string, to: string) {
+    const remap = () => setFolded((prev) => {
       const next = new Set<string>()
       for (const f of prev) {
         if (f === from) next.add(to)
@@ -85,6 +88,9 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
       }
       return next
     })
+    // The parent reports a failed operation through the error bar, not a
+    // rejected promise; a rejection here must not escape as unhandled either.
+    Promise.resolve(result).then(remap, () => {})
   }
 
   function toggle(path: string) {
@@ -117,8 +123,7 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     setRenaming(null)
     if (!name || name.toLowerCase() === oldTitle.toLowerCase()) return
     const parent = renaming.path.split('/').slice(0, -1).join('/')
-    remapFolded(renaming.path, parent ? `${parent}/${name}` : name)
-    onRename(renaming.path, name)
+    remapAfter(onRename(renaming.path, name), renaming.path, parent ? `${parent}/${name}` : name)
   }
 
   // Drag and drop: a row drags its vault-relative path; a folder row (or the
@@ -171,8 +176,7 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     if (!canDrop(target)) return
     const dest = target === ROOT_ZONE ? '' : target
     const name = path.split('/').pop() ?? path
-    remapFolded(path, dest ? `${dest}/${name}` : name)
-    onMove(path, dest)
+    remapAfter(onMove(path, dest), path, dest ? `${dest}/${name}` : name)
   }
 
   // Delete asks in the row itself: a modal for every trash would be heavy,

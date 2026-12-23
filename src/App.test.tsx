@@ -236,7 +236,8 @@ describe('App', () => {
     expect(document.querySelector('.dialog')!.textContent).toContain('"one"')
     await click(dialogButton('Cancel'))
     expect(api.createNote).not.toHaveBeenCalled()
-    expect(host!.querySelector('.error-bar')!.textContent).toContain('Opened the first of 3 dropped items; the rest were ignored.')
+    // Nothing was opened (the import was cancelled), so nothing claims it was.
+    expect(host!.querySelector('.error-bar')).toBeNull()
   })
 
   it('adds a dropped note file as a new note only after an explicit confirm', async () => {
@@ -244,6 +245,9 @@ describe('App', () => {
     await click(host!.querySelector('.welcome .btn.primary'))
     api.createNote.mockResolvedValue('new.md')
     api.listNotes.mockResolvedValue([file('a.md'), file('new.md'), dir('sub')])
+    // What reading the just-created (empty) note back gives: a real mtime.
+    const readNoteResult = { text: '', line_ending: 'LF' as const, has_bom: false, mtime_ms: 1_735_000_000_123 }
+    api.readNote.mockResolvedValue(readNoteResult)
     await dropFiles([new File(['hello'], 'new.md', { type: 'text/markdown' })])
     expect(document.querySelector('.dialog')!.textContent).toContain('Add it as a new note')
     expect(api.createNote).not.toHaveBeenCalled()
@@ -251,8 +255,15 @@ describe('App', () => {
     await click(dialogButton('Add as a new note'))
     // The dropped name is taken in the vault: the new note gets the next free one.
     expect(api.createNote).toHaveBeenCalledWith('new (2).md', '')
-    // The write goes to the path createNote returned, with the dropped text.
+    // The just-created file is read back first, and the write carries what the
+    // read found: write_note refuses a mismatched mtime as a conflict, and a
+    // fresh file's mtime is never the 0 a fabricated NoteFile would carry.
+    // (readNote runs again afterwards for openNote, so only the calls before
+    // the write are compared.)
+    const writeOrder = api.writeNote.mock.invocationCallOrder.at(-1)!
+    expect(api.readNote.mock.invocationCallOrder.some((o, i) =>
+      o < writeOrder && api.readNote.mock.calls[i][0] === 'new.md')).toBe(true)
     expect(api.writeNote).toHaveBeenCalledWith('new.md', 'hello',
-      expect.objectContaining({ text: '', has_bom: false, line_ending: 'LF' }))
+      expect.objectContaining({ mtime_ms: readNoteResult.mtime_ms }))
   })
 })

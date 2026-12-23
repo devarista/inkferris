@@ -345,7 +345,7 @@ describe('NoteList', () => {
     expect(host!.querySelector('.note-item .title')!.textContent).toBe('a')
   })
 
-  it('keeps a folder folded after it is renamed', () => {
+  it('keeps a folder folded after it is renamed', async () => {
     const notes = [
       { path: 'sub', name: 'sub', kind: 'dir' as const },
       { path: 'sub/a.md', name: 'a.md', kind: 'file' as const },
@@ -355,7 +355,11 @@ describe('NoteList', () => {
     act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Rename sub"]')!.click())
     const input = host!.querySelector<HTMLInputElement>('.folder-item input')!
     type(input, 'renamed')
-    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    // The fold state follows once the parent's rename settled (a promise),
+    // so flush the microtask before the parent re-renders with the new tree.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
     // The parent applies the rename: the tree lists the new path, folded.
     rerender(
       <NoteList
