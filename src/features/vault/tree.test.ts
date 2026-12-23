@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildTree } from './tree'
+import { buildTree, renamedPath } from './tree'
 
 const e = (path: string, kind: 'file' | 'dir') => ({ path, name: path.split('/').pop()!, kind })
 
@@ -11,5 +11,20 @@ describe('buildTree', () => {
   })
   it('keeps an empty folder', () => {
     expect(buildTree([e('empty', 'dir')]).children[0].children).toEqual([])
+  })
+})
+
+describe('renamedPath', () => {
+  it('maps the renamed entry itself to its new path', () => {
+    expect(renamedPath('a/x.md', 'a/x.md', 'a/y.md')).toBe('a/y.md')
+  })
+  it('maps a note inside a renamed folder under the new folder path', () => {
+    expect(renamedPath('a/sub/x.md', 'a', 'b')).toBe('b/sub/x.md')
+  })
+  it('leaves an unrelated note alone', () => {
+    expect(renamedPath('other/x.md', 'a', 'b')).toBe('other/x.md')
+  })
+  it('does not treat a path sharing a prefix as inside the renamed folder', () => {
+    expect(renamedPath('ab/x.md', 'a', 'c')).toBe('ab/x.md')
   })
 })

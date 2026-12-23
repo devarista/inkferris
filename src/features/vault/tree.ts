@@ -27,3 +27,13 @@ export function buildTree(entries: NoteEntry[]): TreeNode {
   sort(root)
   return root
 }
+
+// Where `open` (a vault-relative note path) lives after the entry at `from`
+// was renamed to `to`: the entry itself moves, and so does everything under a
+// renamed folder. A shared prefix that is not a folder boundary ('a' vs 'ab')
+// does not count as inside.
+export function renamedPath(open: string, from: string, to: string): string {
+  if (open === from) return to
+  if (open.startsWith(`${from}/`)) return to + open.slice(from.length)
+  return open
+}

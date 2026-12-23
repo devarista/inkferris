@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { openVault, listNotes, readNote, writeNote, createNote, createFolder, renameEntry, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
 import NoteList from './features/vault/NoteList'
+import { renamedPath } from './features/vault/tree'
 import ConfirmDialog from './components/ConfirmDialog'
 import { confirmUnsaved, confirmConflict } from './lib/confirm'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -186,15 +187,12 @@ export default function App() {
     if (affected && !(await canLeave())) return
     try {
       const renamed = await renameEntry(path, newName)
-      const entries = await listNotes()
-      setNotes(entries)
-      if (affected && current !== null) {
-        const next = current === path ? renamed : `${renamed}/${current.slice(path.length + 1)}`
-        // Re-open only if the renamed note is still a note: a folder rename
-        // keeps its contents, but a file rename could have lost the .md.
-        if (entries.some((e) => e.path === next && e.kind === 'file')) await openNote(next)
-        else { setCurrent(null); setNote(null); setDraft('') }
-      }
+      setNotes(await listNotes())
+      // Always re-open at the renamed path, even if the new name no longer
+      // lists as a note (a file renamed off .md): the file is still there, and
+      // openNote surfaces a real error if it cannot be read. Clearing the
+      // editor here would silently drop the user's note instead.
+      if (affected && current !== null) await openNote(renamedPath(current, path, renamed))
     } catch (e) { setError(message(e)) }
   }
 
