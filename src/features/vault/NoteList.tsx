@@ -259,7 +259,7 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     return (
       <li
         key={n.path}
-        className={`note-row${dragging === n.path ? ' dragging' : ''}`}
+        className={`note-row${confirming === n.path ? ' confirming' : ''}${dragging === n.path ? ' dragging' : ''}`}
         draggable
         onDragStart={(e) => dragStart(e, n.path)}
         onDragEnd={dragEnd}

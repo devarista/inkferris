@@ -303,6 +303,24 @@ describe('NoteList', () => {
     expect(calls).toEqual(['a.md'])
   })
 
+  it('keeps a note row’s delete confirmation visible after the trash click', () => {
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'a.md', name: 'a.md', kind: 'file' }]}
+      />,
+    )
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="Delete a.md"]')!.click())
+    // The CSS shows row actions on `.confirming`, so the row must carry it:
+    // otherwise the buttons fade out as soon as the pointer leaves the row
+    // (and the clicked button unmounts, taking focus with it).
+    const row = host!.querySelector('.note-row')!
+    expect(row.classList.contains('confirming')).toBe(true)
+    expect(row.querySelector('button.confirm-yes')).toBeTruthy()
+    act(() => row.querySelector<HTMLButtonElement>('button.confirm-no')!.click())
+    expect(host!.querySelector('.note-row')!.classList.contains('confirming')).toBe(false)
+  })
+
   it('deletes a folder from its row action', () => {
     const calls: string[] = []
     mount(

@@ -228,7 +228,8 @@ kbd {
 }
 .folder-item:hover .row-action, .folder-item:focus-within .row-action,
 .folder-item.confirming .row-action,
-.note-row:hover .row-action, .note-row:focus-within .row-action { opacity: 1; }
+.note-row:hover .row-action, .note-row:focus-within .row-action,
+.note-row.confirming .row-action { opacity: 1; }
 .row-action:hover { background: var(--ferric-tint); color: var(--ferric); }
 .row-action:focus-visible { opacity: 1; outline: 1px solid var(--ferric); }
 .row-action.confirm-yes { color: var(--danger); }
