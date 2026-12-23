@@ -116,23 +116,45 @@ pub fn create_folder(path: String, state: State<'_, VaultState>) -> Result<Strin
     make_folder(&state, &path)
 }
 
-/// Creates `path` (and any missing parents) under the vault root. Refuses a
-/// path that already exists, so a typo cannot silently merge two folders.
+/// The vault root, canonicalized the same way `vault::resolve` does.
+fn canonical_root(state: &VaultState) -> Result<PathBuf, CommandError> {
+    let root = state.0.lock().unwrap().clone().ok_or(CommandError::NoVault)?;
+    dunce::canonicalize(&root).map_err(|e| CommandError::Io(e.to_string()))
+}
+
+/// Creates `path` (and any missing parents) under the vault root, and returns
+/// its normalized vault-relative path (the form `list_notes` reports).
+/// Refuses a path that already exists, so a typo cannot silently merge two
+/// folders, and a hidden segment, which `walk` would skip: the folder would be
+/// created but never shown.
 fn make_folder(state: &VaultState, path: &str) -> Result<String, CommandError> {
+    let root = canonical_root(state)?;
     let full = vault::resolve(state, Path::new(path))?;
+    let rel = full
+        .strip_prefix(&root)
+        .map_err(|_| CommandError::OutsideVault)?
+        .to_string_lossy()
+        .replace('\\', "/");
+    if rel.split('/').any(|seg| seg.starts_with('.')) {
+        return Err(CommandError::Io("folder names cannot start with a dot".into()));
+    }
     if full.exists() {
         return Err(CommandError::Io("already exists".into()));
     }
     std::fs::create_dir_all(&full).map_err(|e| CommandError::Io(e.to_string()))?;
-    Ok(path.trim_matches('/').to_string())
+    Ok(rel)
 }
 
 /// Creates an empty note `name` (`.md` added unless already present) inside
 /// `parent`, and returns its vault-relative path. The name is one segment: a
-/// separator would let it pick its own directory, so it is refused.
+/// separator would let it pick its own directory, so it is refused. A hidden
+/// name is refused for the same reason as in `make_folder`: `walk` skips it.
 fn make_note(state: &VaultState, name: &str, parent: &str) -> Result<String, CommandError> {
     if name.contains('/') || name.contains('\\') {
         return Err(CommandError::OutsideVault);
+    }
+    if name.starts_with('.') {
+        return Err(CommandError::Io("note names cannot start with a dot".into()));
     }
     let rel = if parent.is_empty() { note_file_name(name) } else { format!("{parent}/{}", note_file_name(name)) };
     let full = vault::resolve(state, Path::new(&rel))?;
@@ -298,6 +320,38 @@ mod tests {
         vault::set_root(&s, root.clone());
         std::fs::create_dir_all(root.join("sub")).unwrap();
         assert_eq!(make_note(&s, "hello", "sub").unwrap(), "sub/hello.md");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_folder_returns_the_normalized_relative_path() {
+        let root = fresh_dir("mkdir-normalize");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        // The returned path must be one list_notes can report back.
+        assert_eq!(make_folder(&s, "./a").unwrap(), "a");
+        assert!(root.join("a").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_folder_refuses_a_hidden_name() {
+        let root = fresh_dir("mkdir-hidden");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        assert!(make_folder(&s, ".notes").is_err());
+        assert!(make_folder(&s, "a/.notes").is_err());
+        assert!(!root.join(".notes").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_note_refuses_a_hidden_name() {
+        let root = fresh_dir("note-hidden");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        assert!(make_note(&s, ".secret", "").is_err());
+        assert!(!root.join(".secret.md").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
