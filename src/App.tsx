@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { openVault, listNotes, readNote, writeNote, createNote, VaultError,
+import { openVault, listNotes, readNote, writeNote, createNote, createFolder, VaultError,
          type NoteEntry, type NoteFile } from './lib/api'
 import NoteList from './features/vault/NoteList'
 import ConfirmDialog from './components/ConfirmDialog'
@@ -161,13 +161,20 @@ export default function App() {
     await openNote(path)
   }
 
-  async function create(name: string) {
+  async function create(name: string, parent = '') {
     if (!(await canLeave())) return
     try {
-      const path = await createNote(name)
+      const path = await createNote(name, parent)
       setNotes(await listNotes())
       await openNote(path) // the guard above already ran; do not prompt twice
       setMode('edit')      // a brand-new note is empty: land where it can be written
+    } catch (e) { setError(message(e)) }
+  }
+
+  async function makeFolder(path: string) {
+    try {
+      await createFolder(path)
+      setNotes(await listNotes())
     } catch (e) { setError(message(e)) }
   }
 
@@ -234,7 +241,7 @@ export default function App() {
           <NoteList
             notes={notes} current={current} vault={vault}
             dirtyPath={dirty ? current : null}
-            onOpen={choose} onCreate={create} onOpenVault={openFolder}
+            onOpen={choose} onCreate={create} onCreateFolder={makeFolder} onOpenVault={openFolder}
           />
         </aside>
         <div className="rail-scrim" onClick={() => setRailOpen(false)} />

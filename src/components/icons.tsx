@@ -26,6 +26,12 @@ export const NoteIcon = (p: Props = {}) =>
     <path d="M9 12.5h7M9 16h7" />
   </>, p)
 
+export const FolderPlusIcon = (p: Props = {}) =>
+  svg(<>
+    <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />
+    <path d="M12 11.5v5M9.5 14h5" />
+  </>, p)
+
 export const PlusIcon = (p: Props = {}) =>
   svg(<path d="M12 5v14M5 12h14" />, p)
 

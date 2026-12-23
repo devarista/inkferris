@@ -107,18 +107,39 @@ fn note_file_name(name: &str) -> String {
 }
 
 #[tauri::command]
-pub fn create_note(name: String, state: State<'_, VaultState>) -> Result<String, CommandError> {
-    let root = state.0.lock().unwrap().clone().ok_or(CommandError::NoVault)?;
+pub fn create_note(name: String, parent: String, state: State<'_, VaultState>) -> Result<String, CommandError> {
+    make_note(&state, &name, &parent)
+}
+
+#[tauri::command]
+pub fn create_folder(path: String, state: State<'_, VaultState>) -> Result<String, CommandError> {
+    make_folder(&state, &path)
+}
+
+/// Creates `path` (and any missing parents) under the vault root. Refuses a
+/// path that already exists, so a typo cannot silently merge two folders.
+fn make_folder(state: &VaultState, path: &str) -> Result<String, CommandError> {
+    let full = vault::resolve(state, Path::new(path))?;
+    if full.exists() {
+        return Err(CommandError::Io("already exists".into()));
+    }
+    std::fs::create_dir_all(&full).map_err(|e| CommandError::Io(e.to_string()))?;
+    Ok(path.trim_matches('/').to_string())
+}
+
+/// Creates an empty note `name` (`.md` added unless already present) inside
+/// `parent`, and returns its vault-relative path. The name is one segment: a
+/// separator would let it pick its own directory, so it is refused.
+fn make_note(state: &VaultState, name: &str, parent: &str) -> Result<String, CommandError> {
     if name.contains('/') || name.contains('\\') {
         return Err(CommandError::OutsideVault);
     }
-    let file_name = note_file_name(&name);
-    let full = vault::resolve(&state, Path::new(&file_name))?;
+    let rel = if parent.is_empty() { note_file_name(name) } else { format!("{parent}/{}", note_file_name(name)) };
+    let full = vault::resolve(state, Path::new(&rel))?;
     if full.exists() {
         return Err(CommandError::Io("note already exists".into()));
     }
     std::fs::write(&full, b"").map_err(|e| CommandError::Io(e.to_string()))?;
-    let rel = full.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
     Ok(rel)
 }
 
@@ -256,5 +277,27 @@ mod tests {
         assert_eq!(note_file_name("hello"), "hello.md");
         assert_eq!(note_file_name("hello.md"), "hello.md");
         assert_eq!(note_file_name("UPPER.MD"), "UPPER.MD");
+    }
+
+    #[test]
+    fn create_folder_makes_nested_dirs_and_refuses_existing() {
+        let root = fresh_dir("mkdir");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        let got = make_folder(&s, "a/b").unwrap();
+        assert_eq!(got, "a/b");
+        assert!(root.join("a/b").is_dir());
+        assert!(make_folder(&s, "a/b").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_note_inside_a_folder() {
+        let root = fresh_dir("note-in-dir");
+        let s = vault::VaultState::default();
+        vault::set_root(&s, root.clone());
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert_eq!(make_note(&s, "hello", "sub").unwrap(), "sub/hello.md");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

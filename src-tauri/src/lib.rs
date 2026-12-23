@@ -23,7 +23,8 @@ pub fn run() {
       commands::app::list_notes,
       commands::app::read_note,
       commands::app::write_note,
-      commands::app::create_note
+      commands::app::create_note,
+      commands::app::create_folder
     ])
     .run(tauri::generate_context!())
     .expect("error while building tauri application");

@@ -15,6 +15,22 @@ function mount(ui: ReactElement) {
   act(() => root!.render(ui))
 }
 
+// React tracks input value on the DOM node, so a plain `input.value = ...`
+// is ignored: go through the prototype setter, then fire the input event.
+function type(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  act(() => {
+    setter.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+function submit(form: HTMLFormElement) {
+  act(() => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+}
+
 afterEach(() => {
   act(() => root?.unmount())
   host?.remove()
@@ -22,21 +38,61 @@ afterEach(() => {
   host = undefined
 })
 
-const base = { current: null, vault: 'D:/vault', onOpen: () => {}, onCreate: () => {}, onOpenVault: () => {} }
+const base = {
+  current: null, vault: 'D:/vault',
+  onOpen: () => {}, onCreate: () => {}, onCreateFolder: () => {}, onOpenVault: () => {},
+}
 
 describe('NoteList', () => {
-  it('renders only file entries, not folders', () => {
+  it('renders files as notes and folders as folder rows', () => {
     mount(
       <NoteList
         {...base}
         notes={[
           { path: 'sub', name: 'sub', kind: 'dir' },
-          { path: 'sub/a.md', name: 'a.md', kind: 'file' },          { path: 'b.md', name: 'b.md', kind: 'file' },
+          { path: 'sub/a.md', name: 'a.md', kind: 'file' },
+          { path: 'b.md', name: 'b.md', kind: 'file' },
         ]}
       />,
     )
     const titles = [...host!.querySelectorAll('.note-item .title span:first-child')].map((n) => n.textContent)
     expect(titles).toEqual(['a', 'b'])
+    const folders = [...host!.querySelectorAll('.folder-item .name')].map((n) => n.textContent)
+    expect(folders).toEqual(['sub'])
     expect(host!.querySelector('.rail-foot')!.textContent).toContain('2 notes')
+  })
+
+  it('creates a folder from the rail action row', () => {
+    const calls: string[] = []
+    mount(<NoteList {...base} notes={[]} onCreateFolder={(p) => calls.push(p)} />)
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="New folder"]')!.click())
+    const input = host!.querySelector<HTMLInputElement>('input[placeholder="folder name"]')
+    expect(input).toBeTruthy()
+    type(input!, 'sub/deep')
+    submit(input!.form!)
+    expect(calls).toEqual(['sub/deep'])
+    expect(host!.querySelector('input[placeholder="folder name"]')).toBeNull()
+  })
+
+  it('creates a note inside a folder from its row action', () => {
+    const calls: [string, string][] = []
+    mount(
+      <NoteList
+        {...base}
+        notes={[{ path: 'sub/deep', name: 'deep', kind: 'dir' }]}
+        onCreate={(name, parent) => calls.push([name, parent])}
+      />,
+    )
+    act(() => host!.querySelector<HTMLButtonElement>('button[aria-label="New note in sub/deep"]')!.click())
+    const input = host!.querySelector<HTMLInputElement>('input[placeholder="note name"]')
+    expect(input).toBeTruthy()
+    type(input!, 'hello')
+    submit(input!.form!)
+    expect(calls).toEqual([['hello', 'sub/deep']])
+  })
+
+  it('does not claim nothing matches when only folders exist', () => {
+    mount(<NoteList {...base} notes={[{ path: 'sub', name: 'sub', kind: 'dir' }]} />)
+    expect(host!.querySelector('.rail-empty')).toBeNull()
   })
 })

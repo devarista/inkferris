@@ -50,4 +50,6 @@ export async function writeNote(path: string, text: string, n: NoteFile): Promis
   return { ...n, text, mtime_ms }
 }
 
-export const createNote = (name: string) => call<string>('create_note', { name })
+export const createNote = (name: string, parent: string) => call<string>('create_note', { name, parent })
+
+export const createFolder = (path: string) => call<string>('create_folder', { path })

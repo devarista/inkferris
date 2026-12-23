@@ -1,15 +1,20 @@
 import { useMemo, useRef, useState } from 'react'
 import type { NoteEntry } from '../../lib/api'
-import { FolderIcon, PlusIcon, SearchIcon } from '../../components/icons'
+import { FolderIcon, FolderPlusIcon, PlusIcon, SearchIcon } from '../../components/icons'
 
 type Props = {
   notes: NoteEntry[]; current: string | null
   dirtyPath?: string | null
   vault: string | null
   onOpen: (path: string) => void
-  onCreate: (name: string) => void
+  onCreate: (name: string, parent: string) => void
+  onCreateFolder: (path: string) => void
   onOpenVault: () => void
 }
+
+// What the inline input is for: a note at the vault root, a folder, or a note
+// inside one folder. `folder` is the vault-relative parent for notes.
+type Composing = { kind: 'note' | 'folder'; folder: string }
 
 // A vault-relative path split for display: last segment is the title, the
 // rest is the folder shown beneath it.
@@ -25,14 +30,15 @@ function groupOf(path: string): string {
   return i === -1 ? '' : path.slice(0, i)
 }
 
-export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onCreate, onOpenVault }: Props) {
+export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onCreate, onCreateFolder, onOpenVault }: Props) {
   const [query, setQuery] = useState('')
-  const [creating, setCreating] = useState(false)
+  const [composing, setComposing] = useState<Composing | null>(null)
   const [newName, setNewName] = useState('')
   const input = useRef<HTMLInputElement>(null)
 
-  // Directories come back in the listing for the folder tree; the list shows notes only.
+  // Folders get their own rows; the grouped list below holds notes only.
   const files = useMemo(() => notes.filter((n) => n.kind === 'file'), [notes])
+  const folders = useMemo(() => notes.filter((n) => n.kind === 'dir'), [notes])
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -47,8 +53,8 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
     return [...map.entries()]
   }, [files, query])
 
-  function startCreate() {
-    setCreating(true)
+  function startCompose(kind: Composing['kind'], folder = '') {
+    setComposing({ kind, folder })
     setNewName('')
     requestAnimationFrame(() => input.current?.focus())
   }
@@ -56,11 +62,15 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
   function submit(e: React.FormEvent) {
     e.preventDefault()
     const name = newName.trim()
-    setCreating(false)
-    if (name) onCreate(name)
+    if (!composing) return
+    setComposing(null)
+    if (!name) return
+    if (composing.kind === 'folder') onCreateFolder(name)
+    else onCreate(name, composing.folder)
   }
 
   const vaultName = vault ? vault.replace(/\\/g, '/').split('/').filter(Boolean).pop() : null
+  const placeholder = composing?.kind === 'folder' ? 'folder name' : 'note name'
 
   return (
     <div className="rail-inner">
@@ -89,14 +99,15 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
       </div>
 
       <div className="rail-actions">
-        {creating ? (
+        {composing ? (
           <form onSubmit={submit} style={{ flex: 1, display: 'flex', gap: 6 }}>
             <input
               ref={input} className="new-input" value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              onBlur={(e) => { if (!e.currentTarget.form?.contains(e.relatedTarget as Node)) setCreating(false) }}
-              onKeyDown={(e) => { if (e.key === 'Escape') setCreating(false) }}
-              placeholder="note name"
+              onBlur={(e) => { if (!e.currentTarget.form?.contains(e.relatedTarget as Node)) setComposing(null) }}
+              onKeyDown={(e) => { if (e.key === 'Escape') setComposing(null) }}
+              placeholder={placeholder}
+              aria-label={placeholder}
               style={{
                 flex: 1, minWidth: 0, height: 30, padding: '0 10px', font: 'inherit', fontSize: 12.5,
                 color: 'var(--ink)', background: 'var(--paper)', border: '1px solid var(--ferric)',
@@ -106,9 +117,17 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
             <button className="btn primary" type="submit">Add</button>
           </form>
         ) : (
-          <button className="btn new-note" onClick={startCreate} disabled={!vault}>
-            <PlusIcon /> New note
-          </button>
+          <>
+            <button className="btn new-note" onClick={() => startCompose('note')} disabled={!vault}>
+              <PlusIcon /> New note
+            </button>
+            <button
+              className="btn icon" onClick={() => startCompose('folder')} disabled={!vault}
+              title="New folder" aria-label="New folder"
+            >
+              <FolderPlusIcon />
+            </button>
+          </>
         )}
       </div>
 
@@ -125,11 +144,25 @@ export default function NoteList({ notes, current, dirtyPath, vault, onOpen, onC
             <p className="hint">Create one with “New note”, or drop .md files into the folder.</p>
           </div>
         )}
-        {vault && notes.length > 0 && groups.length === 0 && (
+        {vault && notes.length > 0 && groups.length === 0 && query && (
           <div className="rail-empty">
             <p>Nothing matches “{query}”.</p>
           </div>
         )}
+        {folders.map((f) => (
+          <div key={f.path} className="folder-item" title={f.path}>
+            <span className="name">
+              <FolderIcon size={13} />
+              <span>{f.path}</span>
+            </span>
+            <button
+              className="row-action" onClick={() => startCompose('note', f.path)}
+              title={`New note in ${f.path}`} aria-label={`New note in ${f.path}`}
+            >
+              <PlusIcon size={13} />
+            </button>
+          </div>
+        ))}
         {groups.map(([group, list]) => (
           <div key={group || '·root'}>
             {group && <div className="note-group">{group}/</div>}
